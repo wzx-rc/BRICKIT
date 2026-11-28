@@ -8,6 +8,7 @@
 #include "imgui.h"
 #include "vp3d/RenderTypes.h"
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -144,8 +145,51 @@ private:
     float m_ev = 0.0f;                 // exposure, EV above the default
     double m_aeLast = 0;
     int m_aeCalm = 0;                  // frames the auto exposure has not moved (a capture waits for it)
+    bool m_aeSettled = false;          // its last measure moved it by almost nothing
     void autoExposure();               // after the frame is drawn: measures it, moves m_ev
     void applySun();                   // the sun of the clock (Building::sunClock) or of the sky image
+    // ---- the Render step (ArchRender.cpp): saved cameras (Building::views, their thumbnails by id), the lens, the
+    // two-point perspective (rendered level, taller, then cropped: a lens shift), the image to a file, a queue of them
+    struct RenderJob {
+        int view = -1;                 // index in m_b.views (-1: the camera as it is)
+        vp3d::Camera cam;              // (view -1)
+        bool twoPoint = false, ceiling = false;
+        int level = 0;
+        int w = 1920, h = 1080;
+        int spp = 1024;
+        float minutes = 0;             // > 0: stops there too
+        int mode = 2;                  // 1 Ray tracing, 2 RT DLSS (OIDN on the still image)
+        float ev = -1;                 // its exposure to start from (the auto exposure goes on from it)
+        bool jpg = false;
+        std::string label;
+        int state = 0;                 // 0 waiting, 1 rendering, 2 done, 3 failed, 4 cancelled
+        std::wstring file;
+    };
+    std::vector<RenderJob> m_queue;
+    int m_job = -1;                    // the one rendering (index in m_queue)
+    double m_jobStart = 0;
+    int m_jobFrames = 0;
+    int m_jobPrevQuality = 0, m_jobPrevLevel = 0;
+    bool m_jobPrevCeiling = false;
+    vp3d::Camera m_jobPrevCam;
+    int m_renderSize = 0, m_renderAspect = 0, m_renderSpp = 1, m_renderMode = 2;
+    float m_renderMinutes = 0;
+    bool m_renderJpg = false;
+    bool m_twoPoint = false;           // the view of the Render step (and a view saved from it)
+    std::map<int, ImTextureID> m_viewThumb;
+    int m_thumbPending = 0, m_thumbWait = 0;   // a view id whose thumbnail is taken in m_thumbWait frames
+    std::string m_lastRender;          // the file of the last image, shown in the panel
+    void renderPanel(float k, ImFont* bold);
+    void renderOverlay();              // the progress of the render (centre top), Cancel
+    void goToView(int i);
+    RenderJob jobFromSettings(int view) const;
+    void startNextJob();
+    void finishJob(bool ok);
+    void renderStep();                 // each frame: the job's end, the thumbnails
+    // the camera that renders a view in two-point perspective: level, the same eye, a wider lens; the band of the
+    // image to keep (v0..v1 of the texture) and how much taller the render is
+    static vp3d::Camera twoPointCamera(const vp3d::Camera& c, float& v0, float& v1, float& taller);
+    void renderSize(int& w, int& h) const;   // of the settings of the panel
     bool m_ceiling = false;         // slabs over the rooms (interior renders), off for the open model view
     bool m_selDirty = false;        // the selection tint changed (no geometry to rebuild)
     // furnish: the library of objects (dataDir/ArchViz/models), the one being placed
@@ -293,6 +337,9 @@ private:
     double m_toastT = -10;
     void toast(const std::string& s);
     void runScript();
+    std::string m_scriptRest;   // after a "wait n": the commands left, run m_scriptWait frames later
+    int m_scriptWait = 0;
+    bool m_shotNow = false;
 #ifdef _WIN32
     HWND m_hwnd = nullptr;
     bool m_minimized = false;

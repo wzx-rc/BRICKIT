@@ -64,7 +64,7 @@ void boards(Img& im, int rows, float lenUnits, float r, float g, float b, float 
 
 Texture make(int t) {
     Texture T;
-    const int N = (t == kTexParquet || t == kTexBrick || t == kTexPaving) ? 1024 : 512;
+    const int N = (t == kTexParquet || t == kTexBrick || t == kTexPaving || t == kTexGrass) ? 1024 : 512;
     Img im(N);
     const uint32_t seed = 1234 + t * 77;
     switch (t) {
@@ -117,7 +117,7 @@ Texture make(int t) {
             for (int x = 0; x < N; ++x) {
                 const float u = (x + 0.5f) / N, v = (y + 0.5f) / N;
                 // blades (fine noise), patches of greener / drier grass (low frequencies), a few dry blades
-                const float f = fbm(u, v, 4, seed, 5), dry = fbm(u, v, 2, seed + 5, 3), s = rnd(x, y, seed);
+                const float f = fbm(u, v, 6, seed, 6), dry = fbm(u, v, 2, seed + 5, 3), s = rnd(x, y, seed);
                 const float k = 0.78f + (f - 0.5f) * 0.45f + (s - 0.5f) * 0.4f;
                 const float d = std::clamp((dry - 0.45f) * 1.6f, 0.0f, 1.0f) * 0.6f + (s > 0.985f ? 0.5f : 0.0f);
                 im.set(x, y, (0.26f + d * 0.14f) * k, (0.33f + d * 0.04f) * k, (0.18f + d * 0.02f) * k);
@@ -168,7 +168,7 @@ Texture make(int t) {
 } // namespace
 
 float buildTexMetres(int t) {
-    static const float m[] = {2.0f, 0.0f /* tiles: twice the tile */, 2.0f, 1.0f, 0.9f, 1.2f, 3.5f, 1.0f, 2.0f};
+    static const float m[] = {2.0f, 0.0f /* tiles: twice the tile */, 2.0f, 1.0f, 0.9f, 1.2f, 7.0f, 1.0f, 2.0f};
     return m[std::clamp(t, 0, kBuildTexCount - 1)];
 }
 

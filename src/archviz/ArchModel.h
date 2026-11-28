@@ -177,6 +177,18 @@ struct Building {
     std::vector<Stair> stairs;
     int ground = kGroundPlain;        // the ground outside
     std::vector<Fixture> fixtures;   // the lights (Light step)
+    // The cameras saved in the Render step: the orbit of the view (world space), its lens, two-point perspective (the
+    // verticals kept vertical), the level shown and the ceilings (an interior); id: in memory only (its thumbnail).
+    struct View {
+        std::string name;
+        vp3d::float3 target{0, 0, 0};
+        float yaw = 0, pitch = 0, distance = 10, fovY = 0.9f;
+        bool twoPoint = false, ceiling = false;
+        int level = 0;
+        int id = 0;
+        float ev = -1;   // the exposure it had when saved (EV; -1 none)
+    };
+    std::vector<View> views;
     // the site and the sun of the clock (Light step): latitude (degrees north), solar time, date; sunClock off = the sun
     // of the sky image turned by the rotation slider
     float latitude = 46.0f, sunHour = 16.0f;

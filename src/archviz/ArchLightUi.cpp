@@ -247,11 +247,9 @@ void ArchApp::autoExposure() {
     m_aeLast = now;
     std::vector<uint8_t> img;
     uint32_t w = 0, h = 0;
-    if (!m_r->readBackBuffer(img, w, h) || w == 0 || h == 0) return;
-    const ImVec2 ds = ImGui::GetIO().DisplaySize;
-    const float sx = w / std::max(1.0f, ds.x), sy = h / std::max(1.0f, ds.y);
-    const float x0 = m_r3.x + (m_r3.z - m_r3.x) * 0.12f, x1 = m_r3.z - (m_r3.z - m_r3.x) * 0.12f;
-    const float y0 = m_r3.y + (m_r3.w - m_r3.y) * 0.12f, y1 = m_r3.w - (m_r3.w - m_r3.y) * 0.12f;
+    if (!m_r->readViewport(img, w, h) || w == 0 || h == 0) return;   // (the 3D image alone: no interface over it)
+    const float sx = 1.0f, sy = 1.0f;
+    const float x0 = w * 0.12f, x1 = w * 0.88f, y0 = h * 0.12f, y1 = h * 0.88f;
     std::vector<float> lum;
     lum.reserve(64 * 40);
     for (int j = 0; j < 40; ++j)
@@ -268,7 +266,7 @@ void ArchApp::autoExposure() {
     // night: a lit room); outside, a dusk or a night sky keeps part of its darkness (the mood, the lit windows)
     const float target = 0.14f;
     const float dark = std::max(0.0f, -std::log2(med / std::exp2(m_ev) / target));
-    const float3 eye = m_scene.camera.eye();
+    const float3 eye = (m_job >= 0 ? m_queue[m_job].cam : m_scene.camera).eye();   // (a render job: its view)
     const float2 ep(eye.x, -eye.z);
     const Level& lv = m_b.levels[std::clamp(m_level, 0, (int)m_b.levels.size() - 1)];
     const bool inside = m_b.roomAt(ep, m_level) >= 0 && eye.y > lv.elevation && eye.y < lv.elevation + lv.height;
@@ -276,6 +274,7 @@ void ArchApp::autoExposure() {
     const float want = inside ? dark : std::max(0.0f, dark - skyDark * 0.4f);
     const float step = std::clamp(want - m_ev, -1.5f, 2.0f) * (shot ? 0.8f : 0.5f);
     const float ev = std::clamp(m_ev + step, 0.0f, 11.0f);
+    m_aeSettled = std::fabs(step) < 0.08f;
     if (std::fabs(ev - m_ev) > 0.03f) m_ev = ev;
 }
 

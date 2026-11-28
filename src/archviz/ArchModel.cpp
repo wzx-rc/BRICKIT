@@ -454,6 +454,15 @@ std::string Building::toJson() const {
                  k++ ? "," : "", st.p.x, st.p.y, st.yaw, st.type, st.level, st.width, st.rise, st.risers, (int)st.handrail, (int)st.open, (int)st.turnRight, st.finish);
         s += b;
     }
+    s += "\n  ],\n  \"views\": [";
+    k = 0;
+    for (const View& v : views) {
+        std::string nm;
+        for (char c : v.name) if (c != '"' && c != '\\' && (unsigned char)c >= 32) nm += c;
+        snprintf(b, sizeof b, "%s\n    {\"name\": \"%s\", \"tx\": %.4f, \"ty\": %.4f, \"tz\": %.4f, \"yaw\": %.5f, \"pitch\": %.5f, \"distance\": %.4f, \"fovY\": %.5f, \"twoPoint\": %d, \"ceiling\": %d, \"level\": %d, \"ev\": %.2f}",
+                 k++ ? "," : "", nm.c_str(), v.target.x, v.target.y, v.target.z, v.yaw, v.pitch, v.distance, v.fovY, (int)v.twoPoint, (int)v.ceiling, v.level, v.ev);
+        s += b;
+    }
     s += "\n  ],\n  \"lights\": [";
     k = 0;
     for (const Fixture& fx : fixtures) {
@@ -527,6 +536,17 @@ bool Building::fromJson(const std::string& text) {
         st.handrail = r["handrail"].num(1) != 0; st.open = r["open"].num() != 0; st.turnRight = r["turnRight"].num() != 0;
         st.finish = (int)r["finish"].num();
         B.stairs.push_back(st);
+    }
+    int vid = 0;
+    for (const app::Json& r : j["views"].a) {
+        View v;
+        v.name = r["name"].str();
+        v.target = vp3d::float3((float)r["tx"].num(), (float)r["ty"].num(), (float)r["tz"].num());
+        v.yaw = (float)r["yaw"].num(); v.pitch = (float)r["pitch"].num(); v.distance = (float)r["distance"].num(10);
+        v.fovY = (float)r["fovY"].num(0.9); v.twoPoint = r["twoPoint"].num() != 0; v.ceiling = r["ceiling"].num() != 0;
+        v.level = (int)r["level"].num(); v.ev = (float)r["ev"].num(-1);
+        v.id = ++vid;
+        B.views.push_back(v);
     }
     for (const app::Json& r : j["lights"].a) {
         Fixture fx;

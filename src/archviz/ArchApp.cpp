@@ -665,6 +665,7 @@ void ArchApp::pickSelect(float2 p) {
         if (it >= 0) { m_selKind = 4; m_selItem = it; }
         return;
     }
+    if (m_step == 3) return;   // Render: nothing to pick
     if (m_step == 2) {   // Light: the fixtures
         const int fx = fixtureAt(p);
         if (fx >= 0) { m_selKind = 6; m_selFixture = fx; }
@@ -1851,8 +1852,7 @@ void ArchApp::drawUi() {
         ImGui::Begin("##steps", nullptr, fl);
         int cur = m_step;
         if (segButtons("steps", steps, 4, cur, k, bold)) {
-            if (cur >= 3) toast("Render comes in the next version");
-            else if (cur != m_step) {
+            if (cur != m_step) {
                 m_step = cur;
                 m_tool = kSelect; m_drawing = false; m_edit = kEditNone;
                 m_selKind = 0; m_selWall = m_selOp = m_selRoom = m_selItem = -1; m_selDirty = true;
@@ -1944,10 +1944,10 @@ void ArchApp::drawUi() {
         static const int lightTools[] = {kSelect, kLightTool + kFixCeiling, kLightTool + kFixPendant, kLightTool + kFixWall, kLightTool + kFixSpot, kLightTool + kFixStrip};
         static const char* lightNames[] = {"Select", "Ceiling", "Pendant", "Wall", "Spot", "Strip"};
         static const char* lightKeys[] = {"V", "1", "2", "3", "4", "5"};
-        const int* tools = m_step == 1 ? furnishTools : m_step == 2 ? lightTools : buildTools;
-        const char* const* names = m_step == 1 ? furnishNames : m_step == 2 ? lightNames : buildNames;
-        const char* const* keys = m_step == 1 ? furnishKeys : m_step == 2 ? lightKeys : buildKeys;
-        const int toolCount = m_step == 1 ? 3 : 6;
+        const int* tools = m_step == 1 ? furnishTools : m_step >= 2 ? lightTools : buildTools;
+        const char* const* names = m_step == 1 ? furnishNames : m_step >= 2 ? lightNames : buildNames;
+        const char* const* keys = m_step == 1 ? furnishKeys : m_step >= 2 ? lightKeys : buildKeys;
+        const int toolCount = m_step == 1 ? 3 : m_step == 3 ? 1 : 6;
         const float dockX = m_view == kViewSplit ? (m_r3.x + m_r3.z) * 0.5f : ds.x * 0.5f;
         ImGui::SetNextWindowPos(ImVec2(dockX, ds.y - M - toolsUp), 0, ImVec2(0.5f, 1));
         ImGui::Begin("##tools", nullptr, fl);
@@ -2054,6 +2054,8 @@ void ArchApp::drawUi() {
                 if (segButtons("rotstep", rs, 4, cur, k, bold)) { m_rotStep = rv[cur]; savePrefs(); }
             }
             if (ch) { pushUndo(); m_b.items[m_selItem] = e; placeItem(m_scene, m_map, m_b, m_selItem); touched(); }
+        } else if (m_step == 3) {   // Render
+            renderPanel(k, bold);
         } else if (m_step == 2) {   // Light
             if (m_selKind == 6 && m_selFixture >= 0 && m_selFixture < (int)m_b.fixtures.size()) lightInspector(k, bold);
             else if (m_tool >= kLightTool) {
@@ -2383,7 +2385,8 @@ void ArchApp::runScript() {
     // ";"-separated commands, plan coordinates in metres:
     //   room x0 y0 x1 y1 (a room being dragged) | wall x0 y0 x1 y1 (a wall being drawn) | window x y | door x y (ghost)
     //   select x y | addroom x0 y0 x1 y1 | tool name | level n | addlevel | view 3d|split|plan
-    std::string s = m_opt.script;
+    std::string s = m_scriptRest.empty() ? m_opt.script : m_scriptRest;
+    m_scriptRest.clear();
     size_t i = 0;
     while (i < s.size()) {
         size_t j = s.find(';', i);
@@ -2424,7 +2427,35 @@ void ArchApp::runScript() {
             if (sscanf(c.c_str(), " %*s %63s %f %f", slug, &x, &y) >= 3)
                 for (int ai = 0; ai < (int)m_assets.size(); ++ai) if (m_assets[ai].slug == slug) { m_step = 1; m_tool = kPlace; m_placeAsset = ai; m_placeAt = float2(x, y); m_hoverView = 2; }
         }
-        else if (k == "step") { m_step = std::clamp((int)a, 0, 2); m_tool = kSelect; }
+        else if (k == "step") { m_step = std::clamp((int)a, 0, 3); m_tool = kSelect; }
+        else if (k == "saveview") {   // saveview name: the camera as it is, as a view of the Render step
+            char name[64] = {};
+            sscanf(c.c_str(), " %*s %63s", name);
+            Building::View v;
+            for (const Building::View& o : m_b.views) v.id = std::max(v.id, o.id);
+            ++v.id;
+            v.name = name[0] ? name : "View";
+            for (char& ch : v.name) if (ch == '_') ch = ' ';
+            const Camera& cm = m_scene.camera;
+            v.target = cm.target; v.yaw = cm.yaw; v.pitch = cm.pitch; v.distance = cm.distance; v.fovY = cm.fovY;
+            v.twoPoint = m_twoPoint; v.ceiling = m_ceiling; v.level = m_level; v.ev = m_ev;
+            m_b.views.push_back(v);
+            m_thumbPending = v.id; m_thumbWait = 25;
+        }
+        else if (k == "gotoview" && n == 2) { goToView((int)a); m_thumbWait = 25; }
+        else if (k == "wait" && n == 2) { m_scriptRest = i < s.size() ? s.substr(i) : std::string(); m_scriptWait = std::max(1, (int)a); return; }   // the rest of the script n frames later
+        else if (k == "twopoint" && n == 2) { m_twoPoint = a > 0.5f; }
+        else if (k == "lens" && n == 2) { m_scene.camera.fovY = 2.0f * std::atan(12.0f / std::max(4.0f, a)); }
+        else if (k == "rendersettings" && n >= 4) {   // rendersettings size(0 HD..3 5K) aspect(0..4) spp(0..2) [mode(1|2) jpg(0|1)]
+            m_renderSize = std::clamp((int)a, 0, 3); m_renderAspect = std::clamp((int)b, 0, 4); m_renderSpp = std::clamp((int)cc, 0, 2);
+            if (n >= 5) m_renderMode = d >= 1.5f ? 2 : 1;
+            float jp = 0;
+            if (sscanf(c.c_str(), " %*s %*f %*f %*f %*f %f", &jp) == 1) m_renderJpg = jp > 0.5f;
+        }
+        else if (k == "queueview" && n == 2) { m_queue.push_back(jobFromSettings((int)a)); }
+        else if (k == "renderqueue") { if (m_job < 0) startNextJob(); }
+        else if (k == "shotnow") m_shotNow = true;   // (a capture of the window as it is: a render in progress)
+        else if (k == "render") { m_queue.push_back(jobFromSettings(-1)); if (m_job < 0) startNextJob(); }
         else if (k == "libdock" && n == 2) { m_libDock = std::clamp((int)a, 0, 2); m_step = 1; }   // 0 bottom, 1 left, 2 right
         else if (k == "libinfo" && n == 2) { m_libInfo = (int)a; m_step = 1; }
         else if (k == "selitem" && n == 2) { m_step = 1; m_selKind = 4; m_selItem = std::clamp((int)a, 0, (int)m_b.items.size() - 1); m_selDirty = true; }
@@ -2634,9 +2665,10 @@ void ArchApp::frame() {
     else { m_rp = ImVec4(0, 0, split, ds.y); m_r3 = ImVec4(split + 1, 0, ds.x, ds.y); }
     if (m_frame == 1) frameAll();
     if (m_frame == 2 && !m_opt.script.empty()) { runScript(); if (!m_opt.saveTo.empty()) save(m_opt.saveTo); }
+    if (!m_scriptRest.empty() && --m_scriptWait <= 0) runScript();
 
     m_uiHover = io.WantCaptureMouse;
-    if (!m_opt.clean) drawUi();
+    if (!m_opt.clean) { drawUi(); renderOverlay(); }
     cameraInput();
     if (m_opt.script.empty() || m_opt.shotPath.empty()) toolInput();   // (a scripted capture keeps its state)
 
@@ -2660,6 +2692,16 @@ void ArchApp::frame() {
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
     bg->AddRectFilled(ImVec2(0, 0), ds, IM_COL32(238, 242, 246, 255));
     if (m_r3.z > m_r3.x) {
+        // the Render step: a render job draws its view at its size (the view shows it, fitted), two-point perspective
+        // renders level and taller and shows the band of the view (a lens shift)
+        const Camera userCam = m_scene.camera;
+        float v0 = 0, v1 = 1, taller = 1;
+        int jobW = 0, jobH = 0;
+        if (m_job >= 0) {
+            const RenderJob& j = m_queue[m_job];
+            m_scene.camera = j.twoPoint ? twoPointCamera(j.cam, v0, v1, taller) : j.cam;
+            jobW = j.w; jobH = (int)std::lround(j.h * taller);
+        } else if (m_step == 3 && m_twoPoint) m_scene.camera = twoPointCamera(userCam, v0, v1, taller);
         RenderSettings rs;
         renderSettings(rs);
         {   // a new view restarts the accumulation of the path tracer (else the old image stays, frozen over the new one)
@@ -2675,21 +2717,46 @@ void ArchApp::frame() {
         const bool moving = ImGui::GetTime() - m_lastMove < 0.25 && m_opt.shotPath.empty();
         const float scale = (m_quality >= 1 && m_r->pathTracing() && moving) ? 0.5f : 1.0f;
         renderSettings(rs);   // (after the view test: its "moving" is this frame's)
-        const vp3d::ViewRect vp{0, 0, std::max(16, (int)((m_r3.z - m_r3.x) * scale)), std::max(16, (int)((m_r3.w - m_r3.y) * scale))};
+        vp3d::ViewRect vp{0, 0, std::max(16, (int)((m_r3.z - m_r3.x) * scale)), std::max(16, (int)((m_r3.w - m_r3.y) * scale * taller))};
+        ImVec2 d0(m_r3.x, m_r3.y), d1(m_r3.z, m_r3.w);
+        if (m_job >= 0) {   // the image of the job, still, fitted in the view on a dark ground
+            vp = vp3d::ViewRect{0, 0, jobW, jobH};
+            rs.traceStride = 1;
+            rs.samplesPerFrame = 8;
+            rs.maxSamples = std::max(rs.maxSamples, m_queue[m_job].spp);
+            const float vw = m_r3.z - m_r3.x, vh = m_r3.w - m_r3.y, a = m_queue[m_job].w / (float)m_queue[m_job].h;
+            const float fw = std::min(vw, vh * a), fh = fw / a;
+            d0 = ImVec2(m_r3.x + (vw - fw) * 0.5f, m_r3.y + (vh - fh) * 0.5f);
+            d1 = ImVec2(d0.x + fw, d0.y + fh);
+            bg->AddRectFilled(ImVec2(m_r3.x, m_r3.y), ImVec2(m_r3.z, m_r3.w), IM_COL32(28, 31, 36, 255));
+        }
         m_r->renderToTexture(m_scene, rs, vp, -1);
-        bg->AddImage(m_g->viewportTexture(), ImVec2(m_r3.x, m_r3.y), ImVec2(m_r3.z, m_r3.w));
-        if (!m_opt.clean) draw3DOverlay(bg);
+        bg->AddImage(m_g->viewportTexture(), d0, d1, ImVec2(0, v0), ImVec2(1, v1));
+        m_scene.camera = userCam;
+        if (m_step == 3 && m_job < 0 && !m_opt.clean) {   // the frame of the image to render
+            int w = 0, h = 0;
+            renderSize(w, h);
+            const float vw = m_r3.z - m_r3.x, vh = m_r3.w - m_r3.y, a = w / (float)h;
+            const float fw = std::min(vw, vh * a), fh = fw / a;
+            const ImVec2 f0(m_r3.x + (vw - fw) * 0.5f, m_r3.y + (vh - fh) * 0.5f), f1(f0.x + fw, f0.y + fh);
+            const ImU32 veil = IM_COL32(20, 24, 30, 110);
+            if (f0.x > m_r3.x + 1) { bg->AddRectFilled(ImVec2(m_r3.x, m_r3.y), ImVec2(f0.x, m_r3.w), veil); bg->AddRectFilled(ImVec2(f1.x, m_r3.y), ImVec2(m_r3.z, m_r3.w), veil); }
+            if (f0.y > m_r3.y + 1) { bg->AddRectFilled(ImVec2(m_r3.x, m_r3.y), ImVec2(m_r3.z, f0.y), veil); bg->AddRectFilled(ImVec2(m_r3.x, f1.y), ImVec2(m_r3.z, m_r3.w), veil); }
+            bg->AddRect(f0, f1, IM_COL32(255, 255, 255, 140), 0, 0, 1.0f);
+        }
+        if (!m_opt.clean && m_job < 0 && !(m_step == 3 && m_twoPoint)) draw3DOverlay(bg);
     }
     drawPlan(bg);
     if (m_view == kViewSplit) bg->AddLine(ImVec2(split + 0.5f, 0), ImVec2(split + 0.5f, ds.y), IM_COL32(20, 30, 50, 40), 1.0f);
     m_g->render(m_r3.z > m_r3.x);
+    renderStep();   // (a job's end: its image read back before the next frame draws over it)
     const float evBefore = m_ev;
     autoExposure();
     if (std::fabs(m_ev - evBefore) < 0.05f) ++m_aeCalm; else m_aeCalm = 0;
     ++m_frame;
     if (!m_opt.shotPath.empty()) {
         const bool ready = (m_quality == 0 || !m_r->pathTracing()) ? m_frame >= m_opt.shotFrames : (int)m_r->sampleCount() >= m_opt.shotSpp;
-        if (ready && m_frame > 6 && (!m_autoExposure || m_aeCalm >= 6 || m_frame > 240)) {
+        if ((ready && m_frame > 6 && m_job < 0 && m_scriptRest.empty() && (!m_autoExposure || (m_aeSettled && m_aeCalm >= 6) || m_frame > 240)) || m_shotNow) {
             std::vector<uint8_t> img;
             uint32_t w, h;
             if (m_r->readBackBuffer(img, w, h)) {
