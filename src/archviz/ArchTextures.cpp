@@ -64,7 +64,7 @@ void boards(Img& im, int rows, float lenUnits, float r, float g, float b, float 
 
 Texture make(int t) {
     Texture T;
-    const int N = (t == kTexParquet || t == kTexBrick || t == kTexPaving || t == kTexGrass) ? 1024 : 512;
+    const int N = (t == kTexParquet || t == kTexBrick || t == kTexPaving || t == kTexGrass || t == kTexStone) ? 1024 : 512;
     Img im(N);
     const uint32_t seed = 1234 + t * 77;
     switch (t) {
@@ -143,6 +143,25 @@ Texture make(int t) {
                 im.set(x, y, k, k * 0.97f, k * 0.9f);
             }
         break;
+    case kTexStone:   // natural stone slabs 60 x 40 cm (2 across, 3 rows, running bond): pale, tinted by the stone; veins, pores
+        for (int y = 0; y < N; ++y)
+            for (int x = 0; x < N; ++x) {
+                const float u = (x + 0.5f) / N * 2, v = (y + 0.5f) / N * 3;
+                const int row = (int)v;
+                const float uu = u + (row & 1) * 0.5f;
+                const int col = (int)std::floor(uu);
+                const float fu = uu - col, fv = v - row;
+                const bool joint = fu < 0.006f || fu > 0.994f || fv < 0.009f || fv > 0.991f;
+                const int sc = ((col % 2) + 2) % 2;
+                const float slab = (rnd(row, sc, seed) - 0.5f) * 0.10f;
+                const float vein = fbm((x + 0.5f) / N, (y + 0.5f) / N, 3, seed + row * 7 + sc, 5);
+                const float mott = fbm((x + 0.5f) / N, (y + 0.5f) / N, 8, seed + 3, 4);
+                float k = 0.86f + slab + (vein - 0.5f) * 0.12f + (mott - 0.5f) * 0.08f + (rnd(x, y, seed) - 0.5f) * 0.04f;
+                if (rnd(x / 3, y / 2, seed + 9) > 0.992f) k *= 0.72f;   // pores
+                if (joint) im.set(x, y, 0.55f, 0.54f, 0.52f);
+                else im.set(x, y, k, k * 0.985f, k * 0.96f);
+            }
+        break;
     case kTexPaving:   // 50 cm slabs, rows offset by half
         for (int y = 0; y < N; ++y)
             for (int x = 0; x < N; ++x) {
@@ -158,7 +177,7 @@ Texture make(int t) {
             }
         break;
     }
-    static const char* names[] = {"parquet", "tiles", "concrete", "carpet", "brick", "cladding", "grass", "gravel", "paving"};
+    static const char* names[] = {"parquet", "tiles", "concrete", "carpet", "brick", "cladding", "grass", "gravel", "paving", "stone"};
     T.name = std::string("archviz:") + names[std::clamp(t, 0, kBuildTexCount - 1)];
     T.width = T.height = (uint32_t)N;
     T.rgba = std::move(im.px);
@@ -168,12 +187,12 @@ Texture make(int t) {
 } // namespace
 
 float buildTexMetres(int t) {
-    static const float m[] = {2.0f, 0.0f /* tiles: twice the tile */, 2.0f, 1.0f, 0.9f, 1.2f, 7.0f, 1.0f, 2.0f};
+    static const float m[] = {2.0f, 0.0f /* tiles: twice the tile */, 2.0f, 1.0f, 0.9f, 1.2f, 7.0f, 1.0f, 2.0f, 1.2f};
     return m[std::clamp(t, 0, kBuildTexCount - 1)];
 }
 
 int buildTexture(Scene& scene, int t) {
-    static const char* names[] = {"parquet", "tiles", "concrete", "carpet", "brick", "cladding", "grass", "gravel", "paving"};
+    static const char* names[] = {"parquet", "tiles", "concrete", "carpet", "brick", "cladding", "grass", "gravel", "paving", "stone"};
     const std::string name = std::string("archviz:") + names[std::clamp(t, 0, kBuildTexCount - 1)];
     for (size_t i = 0; i < scene.textures.size(); ++i)
         if (scene.textures[i].name == name) return (int)i;

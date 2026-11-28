@@ -1,6 +1,7 @@
 #include "ArchMesh.h"
 #include "ArchJoinery.h"
 #include "ArchLight.h"
+#include "ArchPool.h"
 #include "ArchRoof.h"
 #include "ArchStair.h"
 #include "ArchTextures.h"
@@ -134,6 +135,49 @@ static void floorPrismHole(MeshData& m, const std::vector<float2>& poly, std::ve
             }
 }
 
+// The ground: a square of side s at the height 0 with holes (the pools), each joined to the outline by a bridge (a
+// weakly simple polygon for the ear clipping), the holes taken from the right so that the bridges do not cross.
+static MeshData groundWithHoles(float s, std::vector<std::vector<float2>> holes) {
+    const float h = s * 0.5f;
+    std::vector<float2> P = {{-h, -h}, {h, -h}, {h, h}, {-h, h}};
+    std::sort(holes.begin(), holes.end(), [](const std::vector<float2>& a, const std::vector<float2>& b) {
+        float ma = -1e9f, mb = -1e9f;
+        for (const float2& p : a) ma = std::max(ma, p.x);
+        for (const float2& p : b) mb = std::max(mb, p.x);
+        return ma > mb;
+    });
+    for (std::vector<float2> hole : holes) {
+        if (hole.size() < 3) continue;
+        if (polyArea(hole) > 0) std::reverse(hole.begin(), hole.end());   // clockwise
+        size_t hj = 0;   // its rightmost point, bridged to the nearest point of the outline on its right
+        for (size_t j = 1; j < hole.size(); ++j) if (hole[j].x > hole[hj].x) hj = j;
+        size_t bi = 0;
+        float bd = 1e30f;
+        for (size_t i = 0; i < P.size(); ++i) {
+            if (P[i].x < hole[hj].x) continue;
+            const float d = len2(P[i] - hole[hj]);
+            if (d < bd) { bd = d; bi = i; }
+        }
+        std::vector<float2> Q;
+        for (size_t k = 0; k <= bi; ++k) Q.push_back(P[k]);
+        for (size_t t = 0; t <= hole.size(); ++t) Q.push_back(hole[(hj + t) % hole.size()]);
+        Q.push_back(P[bi]);
+        for (size_t k = bi + 1; k < P.size(); ++k) Q.push_back(P[k]);
+        P.swap(Q);
+    }
+    MeshData m;
+    std::vector<int> tris;
+    triangulate(P, tris);
+    if (tris.size() < 3) return makePlane(s);
+    for (const float2& p : P) m.vertices.push_back({world(p, 0), float3(0, 1, 0), float2(p.x, p.y)});
+    for (size_t i = 0; i + 2 < tris.size(); i += 3) {
+        const float3 a = m.vertices[tris[i]].pos, b = m.vertices[tris[i + 1]].pos, c = m.vertices[tris[i + 2]].pos;
+        if (dot(cross(b - a, c - a), float3(0, 1, 0)) >= 0) m.addTri(tris[i], tris[i + 1], tris[i + 2]);
+        else m.addTri(tris[i], tris[i + 2], tris[i + 1]);
+    }
+    return m;
+}
+
 void buildScene(const Building& B, Scene& scene, const BuildOptions& o, SceneMap& map) {
     // everything of the building is rebuilt; the assets (head of the meshes / materials, the textures) stay
     scene.objects.clear();
@@ -203,11 +247,16 @@ void buildScene(const Building& B, Scene& scene, const BuildOptions& o, SceneMap
         for (uint32_t i : from.indices) to.indices.push_back(base + i);
     };
 
+    std::vector<PoolGeom> pg;   // the pools (their holes cut the ground)
     Object go;
     go.name = "Ground"; go.part = "GROUND";
     {
         const int gk = std::clamp(B.ground, 0, kGroundCount - 1);
-        MeshData gm = makePlane(400.0f);
+        std::vector<std::vector<float2>> holes;
+        pg.resize(B.pools.size());
+        for (size_t i = 0; i < B.pools.size(); ++i)
+            if (B.pools[i].alive && B.pools[i].level == 0) { buildPool(B, B.pools[i], pg[i]); holes.push_back(pg[i].hole); }
+        MeshData gm = holes.empty() ? makePlane(400.0f) : groundWithHoles(400.0f, holes);
         if (gk == kGroundPlain) go.material = mGround;
         else {
             uvPlan(gm, buildTexMetres(groundFin[gk].tex), 0);
@@ -217,6 +266,54 @@ void buildScene(const Building& B, Scene& scene, const BuildOptions& o, SceneMap
     }
     go.selectable = false;
     map.ground = scene.addObject(go);
+    // the pools: coping, terrace, stone of the feature, lining, water, falling water, foam
+    map.poolObject.assign(B.pools.size(), -1);
+    map.poolMaterial.assign(B.pools.size(), 0);
+    if (!B.pools.empty()) {
+        auto texMat = [&](const char* name, int tex, uint32_t tint, float rough, float bevel = 0.0f) {
+            Material m;
+            m.name = name; m.roughness = rough; m.bevelRadius = bevel;
+            m.baseColorTex = buildTexture(scene, tex);
+            m.baseColor = lin((int)tint);
+            return scene.addMaterial(m);
+        };
+        static const uint32_t stoneTint[kPoolStoneCount] = {0xd6c9b3, 0x55585c, 0xcdb48a};
+        static const float stoneRough[kPoolStoneCount] = {0.62f, 0.5f, 0.7f};
+        Material w;
+        w.name = "Pool water"; w.baseColor = lin(0x9ed6e2); w.roughness = 0.015f; w.transmission = 1.0f; w.ior = 1.33f;
+        const int mWater = scene.addMaterial(w);
+        w.name = "Falling water"; w.baseColor = lin(0xf6fcfc); w.roughness = 0.03f; w.transmission = 0.88f; w.flags = MAT_FLAG_THIN;
+        const int mSheet = scene.addMaterial(w);
+        w.name = "Foam"; w.baseColor = lin(0xffffff); w.roughness = 0.28f; w.transmission = 0.72f;
+        const int mFoam = scene.addMaterial(w);
+        map.mPoolSel = mat("Pool selected", 0x9db6ff, 0.6f, 0.008f);
+        for (size_t i = 0; i < B.pools.size(); ++i) {
+            const Pool& p = B.pools[i];
+            PoolGeom& G = pg[i];
+            if (!p.alive || p.level != 0 || p.level > o.activeLevel) continue;
+            const int st = std::clamp(p.stone, 0, kPoolStoneCount - 1);
+            const int mCoping = texMat("Coping", kTexStone, stoneTint[st], stoneRough[st], 0.008f);
+            const int mStone = texMat("Pool stone", kTexStone, stoneTint[st], stoneRough[st], 0.004f);
+            const int mLining = p.lining == 1 ? texMat("Pool mosaic", kTexTiles, 0xcde8ee, 0.15f) : texMat("Pool lining", kTexStone, 0xd9d8cf, 0.55f);
+            auto add = [&](const char* nm, MeshData& m, int mt) {
+                if (m.vertices.empty()) return -1;
+                Object ob;
+                ob.name = std::string("Pool ") + std::to_string(i) + " " + nm;
+                ob.part = "POOL";
+                ob.mesh = scene.addMesh(ob.name, std::move(m));
+                ob.material = mt;
+                return scene.addObject(ob);
+            };
+            map.poolMaterial[i] = mCoping;
+            map.poolObject[i] = add("coping", G.coping, (int)i == o.selectedPool ? map.mPoolSel : mCoping);
+            add("terrace", G.terrace, mStone);
+            add("stone", G.stone, mStone);
+            add("lining", G.shell, mLining);
+            add("water", G.water, mWater);
+            add("falling water", G.sheet, mSheet);
+            add("foam", G.foam, mFoam);
+        }
+    }
 
     map.wallObject.assign(B.walls.size(), -1);
     map.frameObject.assign(B.walls.size(), -1);
@@ -464,6 +561,8 @@ void applySelection(Scene& scene, const SceneMap& map, const BuildOptions& o) {
         if (map.wallObject[w] >= 0) scene.objects[map.wallObject[w]].material = w == o.selectedWall ? map.mWallSel : map.mWall;
     }
     for (const SceneMap::WallFaceObj& F : map.wallFaces) scene.objects[F.obj].material = F.wall == o.selectedWall ? map.mWallSel : F.material;
+    for (int i = 0; i < (int)map.poolObject.size(); ++i)
+        if (map.poolObject[i] >= 0) scene.objects[map.poolObject[i]].material = i == o.selectedPool ? map.mPoolSel : map.poolMaterial[i];
     for (int i = 0; i < (int)map.fixtureObject.size(); ++i)
         if (map.fixtureObject[i] >= 0) scene.objects[map.fixtureObject[i]].material = i == o.selectedFixture ? map.mFixtureSel : map.fixtureMaterial[i];
     for (int i = 0; i < (int)map.stairObject.size(); ++i)

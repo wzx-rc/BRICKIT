@@ -454,6 +454,14 @@ std::string Building::toJson() const {
                  k++ ? "," : "", st.p.x, st.p.y, st.yaw, st.type, st.level, st.width, st.rise, st.risers, (int)st.handrail, (int)st.open, (int)st.turnRight, st.finish);
         s += b;
     }
+    s += "\n  ],\n  \"pools\": [";
+    k = 0;
+    for (const Pool& p : pools) {
+        if (!p.alive) continue;
+        snprintf(b, sizeof b, "%s\n    {\"ax\": %.4f, \"ay\": %.4f, \"bx\": %.4f, \"by\": %.4f, \"level\": %d, \"depth\": %.3f, \"coping\": %.3f, \"terrace\": %.3f, \"stone\": %d, \"lining\": %d, \"feature\": %d, \"side\": %d, \"featureWidth\": %.3f}",
+                 k++ ? "," : "", p.a.x, p.a.y, p.b.x, p.b.y, p.level, p.depth, p.coping, p.terrace, p.stone, p.lining, p.feature, p.featureSide, p.featureWidth);
+        s += b;
+    }
     s += "\n  ],\n  \"views\": [";
     k = 0;
     for (const View& v : views) {
@@ -536,6 +544,14 @@ bool Building::fromJson(const std::string& text) {
         st.handrail = r["handrail"].num(1) != 0; st.open = r["open"].num() != 0; st.turnRight = r["turnRight"].num() != 0;
         st.finish = (int)r["finish"].num();
         B.stairs.push_back(st);
+    }
+    for (const app::Json& r : j["pools"].a) {
+        Pool p;
+        p.a = float2((float)r["ax"].num(), (float)r["ay"].num()); p.b = float2((float)r["bx"].num(4), (float)r["by"].num(8));
+        p.level = (int)r["level"].num(); p.depth = (float)r["depth"].num(1.5); p.coping = (float)r["coping"].num(0.35);
+        p.terrace = (float)r["terrace"].num(1.2); p.stone = (int)r["stone"].num(); p.lining = (int)r["lining"].num();
+        p.feature = (int)r["feature"].num(1); p.featureSide = (int)r["side"].num(2); p.featureWidth = (float)r["featureWidth"].num(1.6);
+        B.pools.push_back(p);
     }
     int vid = 0;
     for (const app::Json& r : j["views"].a) {

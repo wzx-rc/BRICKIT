@@ -108,6 +108,26 @@ struct Level {
 // (0 = automatic: Blondel 2h + g = 63 cm), handrail, open risers, finish.
 enum StairType { kStairStraight = 0, kStairL, kStairU, kStairSpiral, kStairTypeCount };
 enum StairFinish { kStairOak = 0, kStairConcrete, kStairWhite, kStairFinishCount };
+// A pool dug in the ground (ArchPool.h): its water rectangle a..b (plan, axis aligned), depth, the stone coping around
+// (width, a slight overhang over the water), a terrace of slabs around it, the stone, the lining, and a water feature
+// on one side (featureSide 0 south (y min), 1 east, 2 north, 3 west): a stone wall pouring a sheet of water, or an
+// overflow edge spilling into a gutter.
+enum PoolStone { kStoneTravertine = 0, kStoneBasalt, kStoneSandstone, kPoolStoneCount };
+enum PoolFeature { kPoolNoFeature = 0, kPoolWaterWall, kPoolOverflow, kPoolFeatureCount };
+struct Pool {
+    float2 a, b;
+    int level = 0;
+    float depth = 1.5f;
+    float coping = 0.35f;
+    float terrace = 1.2f;      // 0: none
+    int stone = kStoneTravertine;
+    int lining = 0;            // 0 light stone, 1 mosaic
+    int feature = kPoolWaterWall;
+    int featureSide = 2;
+    float featureWidth = 1.6f; // the wall / the sheet of water
+    bool alive = true;
+};
+
 struct Stair {
     float2 p;
     float yaw = 0;            // radians: the direction of the climb in the plan (0 = +x)
@@ -175,6 +195,7 @@ struct Fixture {
 struct Building {
     std::vector<Level> levels;
     std::vector<Stair> stairs;
+    std::vector<Pool> pools;
     int ground = kGroundPlain;        // the ground outside
     std::vector<Fixture> fixtures;   // the lights (Light step)
     // The cameras saved in the Render step: the orbit of the view (world space), its lens, two-point perspective (the

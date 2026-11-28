@@ -1,6 +1,7 @@
 #include "ArchApp.h"
 #include "ArchJoinery.h"
 #include "ArchLight.h"
+#include "ArchPool.h"
 #include "ArchRoof.h"
 #include "ArchStair.h"
 #include "ArchUi.h"
@@ -680,6 +681,8 @@ void ArchApp::pickSelect(float2 p) {
         for (int i = 0; i < (int)W.ops.size(); ++i)
             if (std::fabs(along - W.ops[i].pos) <= W.ops[i].width * 0.5f) { m_selKind = 2; m_selWall = w; m_selOp = i; break; }
         if (!m_selKind) { m_selKind = 1; m_selWall = w; }
+    } else if (const int pl = poolAt(m_b, p, m_level); pl >= 0) {
+        m_selKind = 7; m_selPool = pl;
     } else {
         const int r = m_b.roomAt(p, m_level);
         if (r >= 0) { m_selKind = 3; m_selRoom = r; }
@@ -687,6 +690,13 @@ void ArchApp::pickSelect(float2 p) {
 }
 
 void ArchApp::deleteSelection() {
+    if (m_selKind == 7 && m_selPool >= 0 && m_selPool < (int)m_b.pools.size()) {
+        pushUndo();
+        m_b.pools.erase(m_b.pools.begin() + m_selPool);
+        m_selKind = 0; m_selPool = -1;
+        edited();
+        return;
+    }
     if (m_selKind == 6 && m_selFixture >= 0 && m_selFixture < (int)m_b.fixtures.size()) {
         pushUndo();
         m_b.fixtures.erase(m_b.fixtures.begin() + m_selFixture);
@@ -831,6 +841,7 @@ void ArchApp::toolInput() {
             if (ImGui::IsKeyPressed(ImGuiKey_W)) { m_tool = kWall; m_drawing = false; m_step = 0; }
             if (ImGui::IsKeyPressed(ImGuiKey_N)) { m_tool = kWindowTool; m_drawing = false; m_step = 0; }
             if (ImGui::IsKeyPressed(ImGuiKey_D)) { m_tool = kDoorTool; m_drawing = false; m_step = 0; }
+            if (ImGui::IsKeyPressed(ImGuiKey_P) && m_step == 0) { m_tool = kPoolTool; m_drawing = false; }
             // an object turned: Q / E by 15 degrees, with Shift by 90
             const float turn = (ImGui::IsKeyPressed(ImGuiKey_Q) ? 1.0f : 0.0f) - (ImGui::IsKeyPressed(ImGuiKey_E) ? 1.0f : 0.0f);
             if (turn != 0) {
@@ -931,6 +942,11 @@ void ArchApp::toolInput() {
                 m_moving = true;
                 m_dragged = false;
                 m_fixOff = m_b.fixtures[m_selFixture].p - m_raw;
+            } else if (m_selKind == 7) {
+                pushUndo();
+                m_moving = true;
+                m_dragged = false;
+                m_poolOff = m_b.pools[m_selPool].a - m_raw;
             } else if (m_selKind == 1 || m_selKind == 2) {
                 pushUndo();
                 m_moving = true;
@@ -953,6 +969,14 @@ void ArchApp::toolInput() {
                 float2 q = m_raw + m_stairOff;
                 if (m_snapGrid && !io.KeyShift) q = float2(gridSnap(q.x), gridSnap(q.y));
                 m_b.stairs[m_selStair].p = q;
+                m_sceneDirty = true;
+                m_lastMove = ImGui::GetTime();
+            } else if (m_dragged && m_selKind == 7) {   // a pool: moved on the grid, its size kept
+                Pool& pl = m_b.pools[m_selPool];
+                float2 q = m_raw + m_poolOff;
+                if (m_snapGrid && !io.KeyShift) q = float2(gridSnap(q.x), gridSnap(q.y));
+                const float2 d = q - pl.a;
+                pl.a = pl.a + d; pl.b = pl.b + d;
                 m_sceneDirty = true;
                 m_lastMove = ImGui::GetTime();
             } else if (m_dragged && m_selKind == 6) {   // a fixture (a wall light slides along the walls)
@@ -1034,6 +1058,28 @@ void ArchApp::toolInput() {
         it.size = float2(m_assets[m_placeAsset].size.x, m_assets[m_placeAsset].size.z);
         m_placeAt = snapItem(it, m_raw, io.KeyShift);
         if (lclick && !m_libDragPlace) { addItem(m_placeAsset, m_placeAt, m_placeYaw); m_tool = m_furnishTool; }
+        break;
+    }
+    case kPoolTool: {   // a rectangle of water, as a room (press-drag or two clicks)
+        auto commitPool = [&](float2 a, float2 b) {
+            if (std::fabs(a.x - b.x) < 1.0f || std::fabs(a.y - b.y) < 1.0f) { toast("A pool is at least 1 x 1 m"); return; }
+            pushUndo();
+            Pool p;
+            p.a = float2(std::min(a.x, b.x), std::min(a.y, b.y)); p.b = float2(std::max(a.x, b.x), std::max(a.y, b.y));
+            p.level = 0;
+            p.featureSide = (p.b.x - p.a.x) >= (p.b.y - p.a.y) ? 1 : 2;   // (on a short side)
+            p.featureWidth = std::min(1.6f, std::min(p.b.x - p.a.x, p.b.y - p.a.y) * 0.6f);
+            m_b.pools.push_back(p);
+            m_selKind = 7; m_selPool = (int)m_b.pools.size() - 1;
+            m_tool = kSelect;
+            edited();
+        };
+        if (lclick) {
+            if (!m_drawing) { m_drawing = true; m_dragged = false; m_start = m_cur; m_pressAt = m_mouse; }
+            else { commitPool(m_start, m_cur); m_drawing = false; }
+        }
+        if (m_drawing && ImGui::IsMouseDown(ImGuiMouseButton_Left) && std::hypot(m_mouse.x - m_pressAt.x, m_mouse.y - m_pressAt.y) > 8 * m_ui) m_dragged = true;
+        if (m_drawing && m_dragged && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) { commitPool(m_start, m_cur); m_drawing = false; }
         break;
     }
     case kRoom: {
@@ -1145,6 +1191,15 @@ void ArchApp::drawIcon(ImDrawList* dl, int k, ImVec2 c, float s, ImU32 col) {
         dl->AddCircleFilled(P(12, 12), 1.6f * u, col, 12);
         break;
     }
+    case kPoolTool:   // a basin and its water
+        dl->AddRectFilled(P(3, 6), P(21, 19), fill, 2 * u);
+        dl->AddRect(P(3, 6), P(21, 19), col, 2 * u, 0, th);
+        for (float y : {11.0f, 15.0f}) {
+            dl->PathClear();
+            for (int i = 0; i <= 12; ++i) { const float x = 6 + i * 1.0f; dl->PathLineTo(P(x, y + std::sin(i * 1.05f) * 1.2f)); }
+            dl->PathStroke(col, 0, th);
+        }
+        break;
     case kLightTool + kFixCeiling:   // a panel under the ceiling, its rays
         dl->AddLine(P(3, 5), P(21, 5), col, th);
         dl->AddRectFilled(P(6, 6), P(18, 9), col, 1.0f * u);
@@ -1359,6 +1414,13 @@ void ArchApp::drawPlan(ImDrawList* dl) {
     for (int i = 0; i < (int)m_b.stairs.size(); ++i)
         if (m_b.stairs[i].alive && m_b.stairs[i].level == m_level) drawStairPlan(dl, m_b.stairs[i], m_selKind == 5 && m_selStair == i ? kAccent : kInk, false);
     if (m_tool == kStairTool && m_hoverView != 0) drawStairPlan(dl, m_stairGhost, kAccent, true);
+    for (int i = 0; i < (int)m_b.pools.size(); ++i)
+        if (m_b.pools[i].alive && m_b.pools[i].level == m_level) drawPoolPlan(dl, m_b.pools[i], m_selKind == 7 && m_selPool == i, false);
+    if (m_tool == kPoolTool && m_drawing) {
+        Pool g;
+        g.a = m_start; g.b = m_cur; g.feature = kPoolNoFeature;
+        drawPoolPlan(dl, g, true, true);
+    }
     // the light fixtures (faint outside the Light step), the one of a light tool
     for (int i = 0; i < (int)m_b.fixtures.size(); ++i)
         if (m_b.fixtures[i].alive && m_b.fixtures[i].level == m_level)
@@ -1935,9 +1997,9 @@ void ArchApp::drawUi() {
     // ---- bottom: the tools
     {
         // Build: the tools of the walls; Furnish: Select and the manipulators (the objects come from the library)
-        static const int buildTools[] = {kSelect, kRoom, kWall, kWindowTool, kDoorTool, kStairTool}, furnishTools[] = {kSelect, kMoveTool, kRotateTool};
-        static const char* buildNames[] = {"Select", "Room", "Wall", "Window", "Door", "Stairs"};
-        static const char* buildKeys[] = {"V", "R", "W", "N", "D", "S"};
+        static const int buildTools[] = {kSelect, kRoom, kWall, kWindowTool, kDoorTool, kStairTool, kPoolTool}, furnishTools[] = {kSelect, kMoveTool, kRotateTool};
+        static const char* buildNames[] = {"Select", "Room", "Wall", "Window", "Door", "Stairs", "Pool"};
+        static const char* buildKeys[] = {"V", "R", "W", "N", "D", "S", "P"};
         static const char* furnishNames[] = {"Select", "Move", "Rotate"};
         static const char* furnishKeys[] = {"V", "G", "R"};
         // Light: Select and a tool per kind of fixture
@@ -1947,7 +2009,7 @@ void ArchApp::drawUi() {
         const int* tools = m_step == 1 ? furnishTools : m_step >= 2 ? lightTools : buildTools;
         const char* const* names = m_step == 1 ? furnishNames : m_step >= 2 ? lightNames : buildNames;
         const char* const* keys = m_step == 1 ? furnishKeys : m_step >= 2 ? lightKeys : buildKeys;
-        const int toolCount = m_step == 1 ? 3 : m_step == 3 ? 1 : 6;
+        const int toolCount = m_step == 1 ? 3 : m_step == 3 ? 1 : m_step == 2 ? 6 : 7;
         const float dockX = m_view == kViewSplit ? (m_r3.x + m_r3.z) * 0.5f : ds.x * 0.5f;
         ImGui::SetNextWindowPos(ImVec2(dockX, ds.y - M - toolsUp), 0, ImVec2(0.5f, 1));
         ImGui::Begin("##tools", nullptr, fl);
@@ -2176,6 +2238,8 @@ void ArchApp::drawUi() {
                 }
             }
             if (ch) { pushUndo(); m_b.clampOpening(m_selWall, o); m_b.walls[m_selWall].ops[m_selOp] = o; edited(); }
+        } else if (m_selKind == 7 && m_selPool >= 0 && m_selPool < (int)m_b.pools.size()) {
+            poolInspector(k, bold);
         } else if (m_selKind == 5 && m_selStair >= 0 && m_selStair < (int)m_b.stairs.size()) {
             Stair s = m_b.stairs[m_selStair];
             title("Stairs", "Drag it to move it, Delete removes it");
@@ -2271,7 +2335,10 @@ void ArchApp::drawUi() {
             else { fieldM("Width", &m_doorW, k, 0.5f, 3.0f); fieldM("Height", &m_doorH, k, 1.8f, 3.0f); }
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kInk2), "Snaps to the grid step, Shift: free.");
         } else {
-            if (m_tool == kStairTool) {
+            if (m_tool == kPoolTool) {
+                title("Pool", "Drag a rectangle on the ground: the water");
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kInk2), "Stone coping, terrace and a water\nfeature come with it: set them after.");
+            } else if (m_tool == kStairTool) {
                 title("Stairs", "Press at the foot, drag the way it climbs");
                 static const char* st[] = {"Straight", "L", "U", "Spiral"};
                 segButtons("nstype", st, kStairTypeCount, m_stairGhost.type, k, bold);
@@ -2534,6 +2601,27 @@ void ArchApp::runScript() {
             applySun();
         }
         else if (k == "exposure" && n == 2) { m_autoExposure = a < -50; if (!m_autoExposure) m_ev = a; }   // exposure EV (-99: auto)
+        else if (k == "pool" && n == 5) {   // pool x0 y0 x1 y1: a pool of water a..b (selected), then poolset
+            Pool p;
+            p.a = float2(std::min(a, cc), std::min(b, d)); p.b = float2(std::max(a, cc), std::max(b, d));
+            m_b.pools.push_back(p);
+            m_selKind = 7; m_selPool = (int)m_b.pools.size() - 1;
+            edited();
+        }
+        else if (k == "poolset" && m_selKind == 7 && m_selPool >= 0) {   // poolset depth feature side stone lining terrace coping featureWidth (-1: kept)
+            float v[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+            sscanf(c.c_str(), " %*s %f %f %f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+            Pool& p = m_b.pools[m_selPool];
+            if (v[0] >= 0) p.depth = v[0];
+            if (v[1] >= 0) p.feature = (int)v[1];
+            if (v[2] >= 0) p.featureSide = (int)v[2];
+            if (v[3] >= 0) p.stone = (int)v[3];
+            if (v[4] >= 0) p.lining = (int)v[4];
+            if (v[5] >= 0) p.terrace = v[5];
+            if (v[6] >= 0) p.coping = v[6];
+            if (v[7] >= 0) p.featureWidth = v[7];
+            edited();
+        }
         else if (k == "ground" && n == 2) { m_b.ground = std::clamp((int)a, 0, kGroundCount - 1); edited(); }
         else if (k == "floorset" && m_selKind == 3 && m_selRoom >= 0) {   // floorset kind angle tileSize colourHex: the selected room
             int kind = 0; float ang = 0, tile = 0.6f; unsigned col = 0;
@@ -2610,7 +2698,7 @@ void ArchApp::runScript() {
             char t[32] = {};
             sscanf(c.c_str(), " %*s %31s", t);
             const std::string tn = t;
-            m_tool = tn == "select" ? kSelect : tn == "wall" ? kWall : tn == "window" ? kWindowTool : tn == "door" ? kDoorTool : tn == "move" ? kMoveTool : tn == "rotate" ? kRotateTool : kRoom;
+            m_tool = tn == "select" ? kSelect : tn == "wall" ? kWall : tn == "window" ? kWindowTool : tn == "door" ? kDoorTool : tn == "move" ? kMoveTool : tn == "rotate" ? kRotateTool : tn == "pool" ? kPoolTool : kRoom;
             if (m_tool == kMoveTool || m_tool == kRotateTool) { m_step = 1; m_furnishTool = m_tool; }
         }
     }
@@ -2682,6 +2770,7 @@ void ArchApp::frame() {
         bo.selectedOpening = m_selKind == 2 ? m_selOp : -1;
         bo.selectedStair = m_selKind == 5 ? m_selStair : -1;
         bo.selectedFixture = m_selKind == 6 ? m_selFixture : -1;
+        bo.selectedPool = m_selKind == 7 ? m_selPool : -1;
         bo.assets = &m_assets;
         bo.ceilings = m_ceiling;
         if (m_sceneDirty) buildScene(m_b, m_scene, bo, m_map);

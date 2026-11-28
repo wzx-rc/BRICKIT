@@ -44,6 +44,8 @@ struct SceneMap {
     std::vector<int> fixtureObject;   // per fixture: the object of its body (-1 = not in the scene)
     std::vector<int> fixtureMaterial;
     int mFixtureSel = -1;
+    std::vector<int> poolObject, poolMaterial;   // per pool: its coping (tinted when selected)
+    int mPoolSel = -1;
     int ground = -1;
     int mWall = -1, mWallSel = -1, mFrame = -1, mFrameSel = -1;
     // The head of the scene a rebuild keeps: the meshes and the materials of the assets loaded (and every texture),
@@ -58,6 +60,7 @@ struct BuildOptions {
     int selectedRoom = -1;
     int selectedStair = -1;
     int selectedFixture = -1;
+    int selectedPool = -1;
     bool ceilings = false;   // a slab over the rooms of the active level (interior renders)
     const std::vector<AssetInfo>* assets = nullptr;   // the library (the items of the assets loaded are drawn)
 };
