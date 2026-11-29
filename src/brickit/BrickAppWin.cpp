@@ -56,7 +56,7 @@ bool BrickApp::init(HINSTANCE inst, const Options& opt) {
     if (tooBig && opt.shotPath.empty()) { winW = std::min(winW, workW); winH = std::min(winH, workH); }
     // the captures and the tests: a window beyond the right edge of the desktop, never activated, not in the taskbar,
     // so they run without covering the user's screen (Wzx 24/11/2026)
-    m_offscreen = !opt.shotPath.empty() || !opt.mouseTest.empty();
+    m_offscreen = !opt.shotPath.empty() || !opt.mouseTest.empty() || !opt.buildPlan.empty();
     const int offX = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64;
     m_hwnd = CreateWindowExW(m_offscreen ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) : 0, wc.lpszClassName, versionString().c_str(), WS_OVERLAPPEDWINDOW,
                              m_offscreen ? offX : opt.shotPath.empty() && tooBig ? mi.rcWork.left : CW_USEDEFAULT,

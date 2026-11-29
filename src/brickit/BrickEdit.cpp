@@ -560,6 +560,40 @@ void BrickApp::finishMarquee(bool add) {
 }
 
 
+// the part in hand moved by a stud along the view (the arrows): its grab point goes to the connector of the same kind one
+// stud the other way in the part, the snap then puts the part a stud further (Wzx 29/11/2026, found by the build driver)
+void BrickApp::shiftHeldGrab(int ax, int az) {
+    if (!m_holding) return;
+    Brick& b = m_bricks[m_held.brick];
+    const Part& p = m_lib.parts[b.part];
+    if (p.voxels.empty()) return;
+    float3 r, u, f;
+    m_scene.camera.basis(r, u, f);
+    const float3 fw(f.x, 0, f.z);
+    const bool rx = std::fabs(r.x) >= std::fabs(r.z);
+    const int rs = rx ? (r.x >= 0 ? 1 : -1) : (r.z >= 0 ? 1 : -1);
+    const int fs = rx ? (fw.z >= 0 ? 1 : -1) : (fw.x >= 0 ? 1 : -1);
+    int dx = 0, dz = 0;
+    if (rx) { dx = ax * rs; dz = az * fs; } else { dz = ax * rs; dx = az * fs; }
+    // the voxel nearest to the grab point (its kind), then the one of that kind a stud the other way
+    int gi = 0;
+    float gd = 1e30f;
+    for (size_t i = 0; i < p.voxels.size(); ++i) { const float d = length(p.voxels[i] - m_held.grab); if (d < gd) { gd = d; gi = (int)i; } }
+    const float4 inv(-m_held.rot.x, -m_held.rot.y, -m_held.rot.z, m_held.rot.w);
+    const float3 want = p.voxels[gi] + qRot(inv, float3(-dx * kPitch, 0, -dz * kPitch));
+    int best = -1;
+    float bd = 0.25f;
+    for (size_t i = 0; i < p.voxels.size(); ++i) {
+        if (p.conn[i] != p.conn[gi]) continue;
+        const float d = length(p.voxels[i] - want);
+        if (d < bd) { bd = d; best = (int)i; }
+    }
+    if (best < 0) { toast("The part has no stud further that way"); return; }
+    b.grab = best;
+    m_held.grab = p.voxels[best];
+    updateHeld(m_holdPos.x, m_holdPos.y);
+}
+
 void BrickApp::editInput() {
     ImGuiIO& io = ImGui::GetIO();
     const bool keys = !io.WantTextInput && m_popup != 8 && !m_editUi;   // (not under the hub of the scenes)
@@ -618,6 +652,17 @@ void BrickApp::editInput() {
                 if (rx) { dx = ax * rs; dz = az * fs; } else { dz = ax * rs; dx = az * fs; }
                 nudgeSelected(dx, ay, dz);
             }
+        }
+        // the part in hand: the arrows move it by a stud on the place aimed (its grab point goes a stud the other way, on a
+        // connector of the same kind). Found by the build driver (Wzx 29/11/2026): to put a 2 x 10 plate one stud aside of
+        // where it first fell, C had to be pressed up to 40 times (it walks the connectors one by one)
+        if (!m_reading && m_holding && !ctrl && !manPages) {
+            int ax = 0, az = 0;
+            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) ax = -1;
+            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) ax = 1;
+            if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) az = 1;
+            if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) az = -1;
+            if (ax || az) shiftHeldGrab(ax, az);
         }
         if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_C)) cycleGrab();
         if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_V)) { m_showVox = !m_showVox; syncObjects(); toast(m_showVox ? "Voxels: shown (yellow studs, cyan pins, magenta axles)" : "Voxels: hidden"); }

@@ -86,9 +86,12 @@ static std::map<int, float3> ldrawColours(const std::wstring& fullDir) {
     return out;
 }
 
-bool BrickApp::importLDraw(const std::wstring& path) {
+// The model of an LDraw file read into M (its bricks in the BrickIt frame, groups, steps), the scene untouched: the import
+// below, and the plan of the build driver (BrickAutoBuild.cpp: the model rebuilt by a simulated user, Wzx 29/11/2026)
+bool BrickApp::parseLDraw(const std::wstring& path, LDrawModel& M) {
+    M = LDrawModel();
     FILE* f = nullptr;
-    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) { toast("Fichier introuvable"); return false; }
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
     std::string text;
     char buf[65536];
     size_t n;
@@ -118,7 +121,7 @@ bool BrickApp::importLDraw(const std::wstring& path) {
             sections[cur].push_back(line);
         }
     }
-    if (order.empty()) { toast("Empty LDraw model"); return false; }
+    if (order.empty()) return false;
 
     const std::map<int, float3> ldc = ldrawColours(m_lib.fullDir);
     auto colourIndex = [&](int code) {
@@ -208,26 +211,46 @@ bool BrickApp::importLDraw(const std::wstring& path) {
     };
     LMat I;
     expand(mainName, I, 16, {}, true);
-    if (out.empty()) { toast("No known part in this model"); return false; }
+    M.bricks.swap(out);
+    M.groups = groups;
+    M.titles = stepTitle;
+    M.steps = std::max(1, step);
+    M.submodels = (int)sections.size() - 1;
+    M.missing = missing;
+    M.mirrored = mirrored;
+    M.missingNames = missingNames;
+    return true;
+}
 
+// the model stood on the floor (Wzx, 24/11/2026): see importLDraw
+void BrickApp::standOnFloor(std::vector<Brick>& bricks) const {
+    float3 mn(1e30f), mx(-1e30f);
+    for (const Brick& b : bricks) {
+        const Box bx = m_build.aabbOf(b.part, b.rot, b.pos);
+        mn = minv(mn, bx.mn);
+        mx = maxv(mx, bx.mx);
+    }
+    if (mn.x <= mx.x) {
+        const float3 c = (mn + mx) * 0.5f;
+        const float3 d(-std::round(c.x / 0.8f) * 0.8f, -mn.y, -std::round(c.z / 0.8f) * 0.8f);
+        for (Brick& b : bricks) b.pos += d;
+    }
+}
+
+bool BrickApp::importLDraw(const std::wstring& path) {
+    LDrawModel M;
+    if (!parseLDraw(path, M)) { toast("Fichier introuvable ou modèle vide"); return false; }
+    if (M.bricks.empty()) { toast("No known part in this model"); return false; }
+    const int missing = M.missing, mirrored = M.mirrored, step = M.steps;
+    const std::map<std::string, int>& missingNames = M.missingNames;
+    const std::vector<Group>& groups = M.groups;
+    const std::vector<std::string>& stepTitle = M.titles;
     pushUndo();
-    m_bricks.swap(out);
+    m_bricks.swap(M.bricks);
     // the model stood on the floor (Wzx, 24/11/2026): an LDraw file has its origin where its author put it (the tractor
     // 60498: on its chassis plate, the wheels below the floor); its lowest point raised to y = 0, its middle brought over
     // the origin on the stud lattice (0.8 cm), so it lands in the middle of the floor and keeps snapping on its studs
-    {
-        float3 mn(1e30f), mx(-1e30f);
-        for (const Brick& b : m_bricks) {
-            const Box bx = m_build.aabbOf(b.part, b.rot, b.pos);
-            mn = minv(mn, bx.mn);
-            mx = maxv(mx, bx.mx);
-        }
-        if (mn.x <= mx.x) {
-            const float3 c = (mn + mx) * 0.5f;
-            const float3 d(-std::round(c.x / 0.8f) * 0.8f, -mn.y, -std::round(c.z / 0.8f) * 0.8f);
-            for (Brick& b : m_bricks) b.pos += d;
-        }
-    }
+    standOnFloor(m_bricks);
     m_build.groups = groups;
     m_readTitles = stepTitle;
     m_readSteps = std::max(1, step);
@@ -241,12 +264,12 @@ bool BrickApp::importLDraw(const std::wstring& path) {
     frameAll();
     char t[200];
     snprintf(t, sizeof(t), "%s: %d parts, %d steps, %d submodels%s", m_modelName.c_str(), (int)m_bricks.size(), m_readSteps,
-             (int)sections.size() - 1, missing ? " (unknown parts skipped)" : "");
+             M.submodels, missing ? " (unknown parts skipped)" : "");
     toast(t);
     m_importReport.clear();
     {
         char r[160];
-        snprintf(r, sizeof(r), "pieces=%d steps=%d submodels=%d missing=%d mirrored=%d\n", (int)m_bricks.size(), m_readSteps, (int)sections.size() - 1, missing, mirrored);
+        snprintf(r, sizeof(r), "pieces=%d steps=%d submodels=%d missing=%d mirrored=%d\n", (int)m_bricks.size(), m_readSteps, M.submodels, missing, mirrored);
         m_importReport = r;
         for (auto& [nm, k] : missingNames) m_importReport += "missing " + nm + " x" + std::to_string(k) + "\n";
         std::vector<int> per(m_readSteps, 0);

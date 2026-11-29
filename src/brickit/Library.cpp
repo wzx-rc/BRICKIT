@@ -42,6 +42,10 @@ static Conn connOf(const std::string& t) {
     if (t == "pinhole") return CONN_PINHOLE;
     if (t == "axle") return CONN_AXLE;
     if (t == "axlehole") return CONN_AXLEHOLE;
+    if (t == "rim") return CONN_RIM;
+    if (t == "tyre") return CONN_TYRE;
+    if (t == "bar") return CONN_BAR;
+    if (t == "barhole") return CONN_BARHOLE;
     return CONN_STUD;
 }
 
@@ -85,6 +89,34 @@ static void readMeta(const Json& j, Part& p) {
         for (const Json& t : j["connectorTypes"].a) p.conn.push_back(connOf(t.str()));
     }
     if (p.conn.size() != p.voxels.size()) p.conn.assign(p.voxels.size(), CONN_STUD);
+    // Found by the build driver (Wzx 29/11/2026, BrickAutoBuild.cpp): an anti-stud a little above the bottom (0.11 to
+    // 0.17 cm: LDCad starts the hole of a round tile 1 x 1 inside the part) let the part sink into
+    // the brick under it (a round tile on a stud: 1.6 mm too low, never flush). It goes to the bottom when no anti-stud is
+    // there (lower ones are the real bottom of a part with something under it, a plate with a clip; higher ones, the raised
+    // anti-studs of the curved bricks, stay).
+    for (size_t i = 0; i < p.voxels.size(); ++i) {
+        if (p.conn[i] != CONN_ANTISTUD || p.voxels[i].y < 0.11f || p.voxels[i].y > 0.17f) continue;
+        bool low = false;
+        for (size_t k = 0; k < p.voxels.size(); ++k)
+            low = low || (k != i && p.conn[k] == CONN_ANTISTUD && p.voxels[k].y <= 0.01f && std::fabs(p.voxels[k].x - p.voxels[i].x) < 0.01f && std::fabs(p.voxels[k].z - p.voxels[i].z) < 0.01f);
+        if (!low) p.voxels[i].y = 0;
+    }
+    // a tyre and a wheel (found by the build driver: no connector held a tyre on its wheel, it could only be put by eye):
+    // the tyre, one voxel at its centre (its own studs dropped); a wheel, one more at its centre. The snap puts the centre
+    // of the tyre on the centre of the wheel (the size of the part: its box from 0 in the BrickIt frame).
+    if (p.hasSizeCm || info["sizeCm"].type == Json::Array) {
+        const std::string& l = p.label;
+        auto starts = [&](const char* w) { return l.rfind(w, 0) == 0; };
+        const float3 c(p.sizeCm[0] * 0.5f, p.sizeCm[1] * 0.5f, p.sizeCm[2] * 0.5f);
+        if (starts("Tyre") || starts("Tire")) {
+            p.voxels.assign(1, c);
+            p.conn.assign(1, CONN_TYRE);
+        } else if (starts("Wheel") && l.find("Arch") == std::string::npos && l.find("Cover") == std::string::npos && l.find("Holder") == std::string::npos &&
+                   l.find("Bearing") == std::string::npos && l.find("Hub") == std::string::npos) {
+            p.voxels.push_back(c);
+            p.conn.push_back(CONN_RIM);
+        }
+    }
     Library::mergePinHoles(p);
     if (j["columns"].type == Json::Array) {
         p.columns.clear();
@@ -123,6 +155,52 @@ void Library::applyHinges(Part& p) const {
         }
     }
     p.hinge = true;
+}
+
+void Library::loadClipBars(const std::wstring& path) {
+    clipbars.clear();
+    std::vector<uint8_t> text;
+    if (!readFile(path, text)) return;
+    Json j;
+    if (!Json::parse(std::string(text.begin(), text.end()), j)) return;
+    for (const auto& [name, rows] : j.o)
+        for (const Json& r : rows.a)
+            if (r.a.size() >= 6)
+                clipbars[name].push_back({std::clamp((int)r[1].num(), 0, 2), float3((float)r[2].num(), (float)r[3].num(), (float)r[4].num()), (float)r[5].num(), r[0].num() > 0.5});
+}
+
+// Found by the build driver (Wzx 29/11/2026): a bar had nothing to hold it (the conversion typed it as a Technic pin), a
+// clip nothing to take a bar (dropped). A bar: voxels CONN_BAR every 0.2 cm along it (the pins the conversion had put on
+// it removed); a clip or a bar holder: CONN_BARHOLE at its middle and every 0.2 cm along it. A clip takes a bar anywhere
+// along it, by steps of 0.2 cm (5 LDU).
+void Library::applyClipBars(Part& p) const {
+    auto it = clipbars.find(p.name);
+    if (it == clipbars.end()) return;
+    if (p.conn.size() != p.voxels.size()) p.conn.assign(p.voxels.size(), CONN_STUD);
+    if (p.vaxis.size() != p.voxels.size()) p.vaxis.assign(p.voxels.size(), 255);
+    for (const ClipBar& c : it->second) {
+        const float half = c.len * 0.5f;
+        if (c.bar)   // the pins the conversion put on the bar: gone
+            for (size_t i = p.voxels.size(); i-- > 0;) {
+                if (p.conn[i] != CONN_PIN) continue;
+                float3 d = p.voxels[i] - c.c;
+                const float t = (&d.x)[c.axis];
+                (&d.x)[c.axis] = 0;
+                if (length(d) < 0.05f && std::fabs(t) <= half + 0.05f) {
+                    p.voxels.erase(p.voxels.begin() + i);
+                    p.conn.erase(p.conn.begin() + i);
+                    p.vaxis.erase(p.vaxis.begin() + i);
+                }
+            }
+        const int n = std::max(0, (int)std::floor((half - (c.bar ? 0.0f : 0.05f)) / 0.2f + 1e-3f));
+        for (int k = -n; k <= n; ++k) {
+            float3 q = c.c;
+            (&q.x)[c.axis] += k * 0.2f;
+            p.voxels.push_back(q);
+            p.conn.push_back(c.bar ? CONN_BAR : CONN_BARHOLE);
+            p.vaxis.push_back((uint8_t)c.axis);
+        }
+    }
 }
 
 // the pin hole voxels on one line (one axis, 0.5 cm apart at most) become the middles of its holes (one per 0.8 cm, the
@@ -268,6 +346,7 @@ bool Library::load(const std::wstring& dir, std::string* error) {
     m_dir = dir;
     loadPartColors(dir + L"\\part_colors.txt", m_partColors);
     loadHinges(dir + L"\\hinges.json");
+    loadClipBars(dir + L"\\clipbars.json");
     parts.clear();
     palette.clear();
     m_byName.clear();
@@ -436,6 +515,7 @@ bool Library::loadPack(int no, std::string* error) {
         readMeta(m, p);
         applyVoxEdit(p);   // (the voxels placed by hand)
         applyHinges(p);    // (the hinge axes of LDCad)
+        applyClipBars(p);  // (its bars and clips, LDCad)
         const Json& q = m["q"];
         size_t off = (size_t)q["off"].num(), vc = (size_t)q["vc"].num(), ic = (size_t)q["ic"].num();
         bool big = q["big"].type == Json::Bool && q["big"].b;

@@ -48,7 +48,7 @@ static std::string jstr(const std::string& s) {
 // user: a --mechtests run had replaced brickit_scene.v3d.json by a test scene.
 bool BrickApp::userSession() const {
     return m_opt.shotPath.empty() && !m_opt.mechTests && !m_opt.demo && !m_opt.grid && m_opt.bench <= 0 && !m_opt.mechDemo &&
-           !m_opt.mech && !m_opt.cornell && m_opt.mouseTest.empty();
+           !m_opt.mech && !m_opt.cornell && m_opt.mouseTest.empty() && m_opt.buildPlan.empty();
 }
 
 // The defaults of a first launch (no brickit_prefs.json): those saved by Réglages › « Enregistrer comme réglages par

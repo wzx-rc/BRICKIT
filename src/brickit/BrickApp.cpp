@@ -165,6 +165,7 @@ bool BrickApp::initCommon(const Options& opt, std::unique_ptr<GfxRenderer> rende
     if (opt.softGI >= 0) m_softGI = opt.softGI != 0;
     if (opt.giStrength >= 0) m_softGIStrength = opt.giStrength;
     if (!opt.mouseTest.empty()) m_gui->beforeNewFrame = [this] { mouseTestInput(); };
+    if (!opt.buildPlan.empty()) { m_abOn = true; m_gui->beforeNewFrame = [this] { autoBuildInput(); }; }   // (BrickAutoBuild.cpp)
     if (opt.floatTray) { m_pTray.floating = true; m_pTray.x = opt.floatX; m_pTray.y = opt.floatY; }
     if (opt.optsRight) m_optsRight = true;
     devApplyAll();
@@ -1346,6 +1347,7 @@ void BrickApp::frame() {
     }
     if (m_prefsDirty && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { m_prefsDirty = false; savePrefs(); }
     mouseTestFrame();
+    autoBuildFrame();
     touchTestFrame();
     if (!m_opt.ipadOpen.empty() && m_frame == 20) {
         const std::string& o = m_opt.ipadOpen;
@@ -1841,6 +1843,11 @@ void parseOptions(const std::vector<std::wstring>& args, Options& opt) {
         if (a == L"--bac-test") { opt.bacTest = true; continue; }
         if (a == L"--thumb-sample") { opt.thumbSampleDir = next(); std::wstring w = next(); opt.thumbSampleParts.assign(w.begin(), w.end()); continue; }
         if (a == L"--import") { opt.importPath = next(); continue; }
+        if (a == L"--build-plan") { opt.buildPlan = next(); continue; }   // (BrickAutoBuild.cpp)
+        if (a == L"--build-out") { opt.buildOut = next(); continue; }
+        if (a == L"--build-check") { opt.buildCheck = true; continue; }
+        if (a == L"--build-steps") { opt.buildUpTo = _wtoi(next().c_str()); continue; }
+        if (a == L"--build-preset") { opt.buildPreset = plat::toUtf8(next()); continue; }
         if (a == L"--read-step") { opt.readStep = _wtoi(next().c_str()); continue; }
         if (a == L"--import-report") { opt.importReport = next(); continue; }
         if (a == L"--group-test") { opt.groupTest = next(); continue; }

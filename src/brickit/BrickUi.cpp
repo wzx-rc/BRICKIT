@@ -2396,10 +2396,12 @@ void BrickApp::drawUi() {
 
 static const ImU32 C_DEVLINE = IM_COL32(0x2b, 0x4b, 0x55, 255);
 static const ImU32 C_DEVINK = IM_COL32(0x0d, 0x1a, 0x1f, 255);
-static const char* kConnFr[] = {"Studs", "Anti-studs", "Pins", "Pin holes", "Axle", "Axle holes"};   // CONN_FR
-static const char* kDevTypeFr[] = {"Stud", "Anti-stud", "Pin", "Pin hole", "Axle", "Axle hole"};
+static const char* kConnFr[] = {"Studs", "Anti-studs", "Pins", "Pin holes", "Axle", "Axle holes", "Rim", "Tyre", "Bars", "Clips"};   // CONN_FR
+static const char* kDevTypeFr[] = {"Stud", "Anti-stud", "Pin", "Pin hole", "Axle", "Axle hole", "Rim", "Tyre", "Bar", "Clip"};
 static const ImU32 kDevCol[] = {IM_COL32(0xf7, 0xc5, 0x1e, 255), IM_COL32(0xff, 0x8a, 0x3d, 255), IM_COL32(0x7f, 0xe3, 0xff, 255),
-                                IM_COL32(0x4a, 0xa3, 0xff, 255), IM_COL32(0x5f, 0xd0, 0x68, 255), IM_COL32(0xc7, 0x7d, 0xff, 255)};
+                                IM_COL32(0x4a, 0xa3, 0xff, 255), IM_COL32(0x5f, 0xd0, 0x68, 255), IM_COL32(0xc7, 0x7d, 0xff, 255),
+                                IM_COL32(0xe0, 0xe0, 0xe0, 255), IM_COL32(0x60, 0x60, 0x60, 255),
+                                IM_COL32(0xff, 0x5f, 0xc8, 255), IM_COL32(0xb0, 0x30, 0x90, 255)};
 // legend order of the web (stud, antistud, pinhole, pin, axle, axlehole) -> Conn
 static const int kDevLegend[] = {CONN_STUD, CONN_ANTISTUD, CONN_PINHOLE, CONN_PIN, CONN_AXLE, CONN_AXLEHOLE};
 
@@ -2623,7 +2625,7 @@ void BrickApp::uiDevSheet() {
         float cx = rx;
         for (auto& [k, n] : p.connectors) {
             int ci = -1;
-            for (int q = 0; q < CONN_COUNT; ++q) if (k == std::string(q == 0 ? "stud" : q == 1 ? "antistud" : q == 2 ? "pin" : q == 3 ? "pinhole" : q == 4 ? "axle" : "axlehole")) ci = q;
+            for (int q = 0; q < CONN_COUNT; ++q) if (k == std::string(q == 0 ? "stud" : q == 1 ? "antistud" : q == 2 ? "pin" : q == 3 ? "pinhole" : q == 4 ? "axle" : q == 5 ? "axlehole" : q == 6 ? "rim" : q == 7 ? "tyre" : q == 8 ? "bar" : "barhole")) ci = q;
             const std::string num = std::to_string(n), lab = ci >= 0 ? kConnFr[ci] : k;
             const float w = 16 * s + u.textW(12, num.c_str(), true) + 4 * s + u.textW(12, lab.c_str());
             if (cx + w > p1.x - pad) { cx = rx; ry += 26 * s; }

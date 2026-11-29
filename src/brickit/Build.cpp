@@ -52,6 +52,21 @@ float BoxHash::worstOverlap(const Box& a) const {
     return worst;
 }
 
+bool BoxHash::anyExcept(const Box& a, int id) const {
+    const int x0 = (int)std::floor(a.mn.x / kCell), x1 = (int)std::floor(a.mx.x / kCell);
+    const int y0 = (int)std::floor(a.mn.y / kCell), y1 = (int)std::floor(a.mx.y / kCell);
+    const int z0 = (int)std::floor(a.mn.z / kCell), z1 = (int)std::floor(a.mx.z / kCell);
+    for (int x = x0; x <= x1; ++x)
+        for (int y = y0; y <= y1; ++y)
+            for (int z = z0; z <= z1; ++z) {
+                auto it = m_cells.find(cellKey(x, y, z));
+                if (it == m_cells.end()) continue;
+                for (int i : it->second)
+                    if (m_ids[i] != id && a.overlaps(m_boxes[i])) return true;
+            }
+    return false;
+}
+
 // --------------------------------------------------------------------------- view
 
 bool View::project(const float3& p, float& sx, float& sy) const {
@@ -132,7 +147,7 @@ void Builder::buildCache(Held& H) const {
     H.vox.clear();
     H.conn.clear();
     H.boxes.clear();
-    struct Owner { float3 w; uint8_t conn; int count; };
+    struct Owner { float3 w; uint8_t conn; int count; int brick; };
     std::unordered_map<int64_t, Owner> owners;
     owners.reserve(bricks.size() * 8);
     for (int i = 0; i < (int)bricks.size(); ++i) {
@@ -146,7 +161,7 @@ void Builder::buildCache(Held& H) const {
             float3 w = worldVoxel(b, p.voxels[v]);
             int64_t k = cellKey((int)std::lround(w.x * 100), (int)std::lround(w.y * 100), (int)std::lround(w.z * 100));
             auto it = owners.find(k);
-            if (it == owners.end()) owners.emplace(k, Owner{w, p.conn[v], 1});
+            if (it == owners.end()) owners.emplace(k, Owner{w, p.conn[v], 1, i});
             else ++it->second.count;
         }
     }
@@ -159,7 +174,10 @@ void Builder::buildCache(Held& H) const {
         if (dy != 0.0f) {
             float3 q = ow.w + float3(0, dy, 0);
             Box probe{q - float3(0.02f), q + float3(0.02f)};
-            if (H.boxes.any(probe)) continue;
+            // (its own brick does not cover it: a stud on a side, a brick 1 x 1 with a stud on its face, sits inside the box of
+            // its brick, the stud being in the box; found by the build driver, Wzx 29/11/2026: the headlights on the side studs
+            // of a 1 x 1 brick could not be put)
+            if (H.boxes.anyExcept(probe, ow.brick)) continue;
         }
         H.vox.push_back(ow.w);
         H.conn.push_back(ow.conn);
@@ -176,6 +194,10 @@ static bool snapCompatible(uint8_t a, uint8_t b) {
     case CONN_PINHOLE: return b == CONN_PIN || b == CONN_AXLE;
     case CONN_AXLE: return b == CONN_AXLEHOLE || b == CONN_PINHOLE;
     case CONN_AXLEHOLE: return b == CONN_AXLE;
+    case CONN_RIM: return b == CONN_TYRE;
+    case CONN_TYRE: return b == CONN_RIM;
+    case CONN_BAR: return b == CONN_BARHOLE;
+    case CONN_BARHOLE: return b == CONN_BAR;
     }
     return false;
 }
@@ -304,7 +326,11 @@ void Builder::computeTarget(Held& H, const View& view, float sx, float sy, const
     }
     const float3 gW = qRot(H.rot, pivot);
     const Box rel = aabbOf(hb.part, H.rot, float3(0));
+    // (found by the build driver, Wzx 29/11/2026: the wheels under a chassis standing on the floor could not be put, the
+    // floor pushed them up; a part snapped on a connector goes where the connector says, the model is lifted after the drop,
+    // finishDrop; only a part put on the floor itself is kept above it)
     auto floorClamp = [&](float3 pos) {
+        if (found) return pos;
         if (pos.y + rel.mn.y < 0) pos.y = -rel.mn.y;   // never below the floor
         return pos;
     };
@@ -312,7 +338,7 @@ void Builder::computeTarget(Held& H, const View& view, float sx, float sy, const
     H.blocked = H.suggested = false;
     auto overlap = [&](const float3& at) { return H.boxes.worstOverlap(bodyBox(hb.part, H.rot, at)); };
     // (a hinge on its axis: the two halves nest into each other by design, their boxes overlap)
-    const bool hingeSnap = found && hp.hinge && (pivotType == CONN_PIN || pivotType == CONN_PINHOLE);
+    const bool hingeSnap = found && ((hp.hinge && (pivotType == CONN_PIN || pivotType == CONN_PINHOLE)) || pivotType == CONN_TYRE || pivotType == CONN_RIM);   // (a tyre around its wheel too)
     if (safety && !hingeSnap && overlap(pos) > 0.5f) {
         // refused: the aimed voxel stays, another pivot of the same type is tried (about 1, 2 then 3 studs away)
         struct Cand { float3 v; float d; };

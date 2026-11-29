@@ -45,6 +45,7 @@ public:
     // largest fraction of the volume of b inside one of the boxes (0 = free)
     float worstOverlap(const Box& b) const;
     bool any(const Box& b) const { return worstOverlap(b) > 0; }
+    bool anyExcept(const Box& b, int id) const;   // touched by a box other than those of id
 private:
     static constexpr float kCell = 1.6f;
     std::unordered_map<int64_t, std::vector<int>> m_cells;   // cell -> index in m_boxes

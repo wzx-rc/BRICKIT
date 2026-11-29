@@ -38,6 +38,15 @@ struct ThumbLook { float key = 32.0f, rim = 4.0f, env = 1.05f, exposure = 1.0f, 
 
 using namespace vp3d;
 
+// An LDraw model read (BrickLDraw.cpp parseLDraw): the import, and the plan of the build driver (BrickAutoBuild.cpp)
+struct LDrawModel {
+    std::vector<Brick> bricks;
+    std::vector<Group> groups;
+    std::vector<std::string> titles;   // per step: the submodel built ("" = the model)
+    int steps = 0, submodels = 0, missing = 0, mirrored = 0;
+    std::map<std::string, int> missingNames;
+};
+
 struct Options {
     int width = 1600, height = 900;
     std::wstring shotPath;    // --shot file.png: window capture then exit
@@ -174,6 +183,11 @@ struct Options {
     float floatX = 0, floatY = 0;
     std::string ttBase, ttTop;
     std::string mouseTest;
+    std::wstring buildPlan;   // --build-plan model.ldr: the model rebuilt by a simulated user (BrickAutoBuild.cpp)
+    std::wstring buildOut;    // --build-out dir: its report, its scene, its captures (default: next to the plan)
+    bool buildCheck = false;  // --build-check: the connections of the plan only, no build
+    int buildUpTo = 0;        // --build-steps N: stop after step N (0 = all)
+    std::string buildPreset;  // --build-preset name: the model saved as a preset at the end (Mes presets)
     std::wstring partsTest;     // --parts-test <file>: every part of the drawer built for real (BrickUiCreme.inl), then quit
     bool mechTests = false;     // --mechtests: the battery of mechanics tests, then quit
     int quality = -1;
@@ -321,6 +335,7 @@ private:
     void spawn(int part, float sx, float sy);
     void beginMove(int brick, float sx, float sy);
     void updateHeld(float sx, float sy);
+    void shiftHeldGrab(int ax, int az);   // the arrows on the part in hand: a stud along the view
     void dropHeld(bool keepCopy = false);
     void cancelHeld();
     void select(int brick, bool add = false);
@@ -359,6 +374,8 @@ private:
     void openOfficialHouse();
     // LDraw models and the reading of their instructions (BrickLDraw.cpp, BrickRead.cpp)
     bool importLDraw(const std::wstring& path);
+    bool parseLDraw(const std::wstring& path, LDrawModel& M);
+    void standOnFloor(std::vector<Brick>& bricks) const;
     bool hasSteps() const;
     void startReading(int step);
     void stopReading();
@@ -643,6 +660,45 @@ public:
 private:
     void mouseTestInput();
     void mouseTestFrame();
+    // BrickAutoBuild.cpp: --build-plan, the model rebuilt by a simulated user (keys and mouse injected, the snap places)
+    struct AbEvent { int frame; int kind; float x, y; int key; bool down; };   // kind 0 mouse move, 1 button, 2 key
+    struct AbConn { int k; float3 s; uint8_t type; };   // a voxel k of the part in its planned pose on a free voxel s
+    struct AutoBuild {
+        LDrawModel plan;
+        std::vector<int> todo;        // plan indices not placed yet, in the order of the steps
+        std::vector<int> deferred;    // (placed later: nothing to hold them yet)
+        int cur = -1;                 // plan index in hand
+        int phase = 0, wait = 0, tries = 0, keysSent = 0, cPresses = 0, arrows = 0, views = 0;
+        float3 T;                     // plan -> scene (set by the first part, placed on the floor)
+        bool haveT = false;
+        float3 tpos;                  // the pose it must end in (scene)
+        float4 trot{0, 0, 0, 1};
+        std::vector<AbConn> conns;
+        size_t ci = 0;
+        int vi = 0;
+        bool cDone = false;
+        std::vector<AbEvent> ev;
+        int ok = 0, okRetry = 0, failed = 0, mismatched = 0, skipped = 0, placedStep = 0;
+        std::string log;              // build_report.txt
+        std::map<std::string, int> issues;
+        double t0 = 0;
+        int lastStep = -1;
+        std::vector<int> scenes;      // scene brick of each plan brick (-1: not placed)
+        int ref = -1;                 // a placed brick watched: the model lifted by the app moves it
+        float3 refPos;
+    };
+    AutoBuild m_ab;
+    bool m_abOn = false;
+    void autoBuildInput();
+    void autoBuildFrame();
+    void abNext();
+    void abKey(int frame, int key, bool shift = false);
+    void abMouse(int frame, float x, float y);
+    void abClick(int frame);
+    bool abConnections(const Brick& planned, std::vector<AbConn>& out, int ignoreBrick);
+    bool abAim();
+    void abFinish();
+    void abIssue(const std::string& kind, const std::string& text);
     void runMechTests();   // BrickMechTests.cpp (--mechtests)
     std::vector<MouseStep> m_mouseScript;
     int m_mtGrab0 = -1, m_mtGrabWant = -1;   // (--mouse-test pivot)

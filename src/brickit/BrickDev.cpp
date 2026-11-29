@@ -15,7 +15,7 @@
 
 namespace brickit {
 
-static const char* kConnKey[CONN_COUNT] = {"stud", "antistud", "pin", "pinhole", "axle", "axlehole"};
+static const char* kConnKey[CONN_COUNT] = {"stud", "antistud", "pin", "pinhole", "axle", "axlehole", "rim", "tyre", "bar", "barhole"};
 
 static bool readAll(const std::wstring& path, std::string& out) {
     FILE* f = nullptr;
@@ -472,7 +472,9 @@ void BrickApp::devSetOn(bool v) {
 // ---------- overlays on every brick: connectors by type (8 px squares, over everything) and the LDraw outline
 // (edges of more than 30 degrees) over a replaced part
 static const ImU32 kDevTypeCol[CONN_COUNT] = {IM_COL32(0xf7, 0xc5, 0x1e, 242), IM_COL32(0xff, 0x8a, 0x3d, 242), IM_COL32(0x7f, 0xe3, 0xff, 242),
-                                              IM_COL32(0x4a, 0xa3, 0xff, 242), IM_COL32(0x5f, 0xd0, 0x68, 242), IM_COL32(0xc7, 0x7d, 0xff, 242)};
+                                              IM_COL32(0x4a, 0xa3, 0xff, 242), IM_COL32(0x5f, 0xd0, 0x68, 242), IM_COL32(0xc7, 0x7d, 0xff, 242),
+                                              IM_COL32(0xe0, 0xe0, 0xe0, 242), IM_COL32(0x60, 0x60, 0x60, 242),
+                                              IM_COL32(0xff, 0x5f, 0xc8, 242), IM_COL32(0xb0, 0x30, 0x90, 242)};
 
 const std::vector<std::pair<float3, float3>>& BrickApp::devEdges(int part) {
     auto it = m_devEdgeCache.find(part);

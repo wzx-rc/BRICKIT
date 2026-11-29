@@ -12,7 +12,8 @@ namespace brickit {
 using vp3d::float3;
 
 // Connector type of a voxel (snap): studs go into anti-studs, pins into round holes, axles into cross or round holes.
-enum Conn : uint8_t { CONN_STUD, CONN_ANTISTUD, CONN_PIN, CONN_PINHOLE, CONN_AXLE, CONN_AXLEHOLE, CONN_COUNT };
+// CONN_RIM / CONN_TYRE: a wheel and its tyre (set at load, Library.cpp readMeta: the tyre slides on the wheel, centre on centre)
+enum Conn : uint8_t { CONN_STUD, CONN_ANTISTUD, CONN_PIN, CONN_PINHOLE, CONN_AXLE, CONN_AXLEHOLE, CONN_RIM, CONN_TYRE, CONN_BAR, CONN_BARHOLE, CONN_COUNT };   // (BAR / BARHOLE: a bar, a clip or a bar holder: clipbars.json)
 
 struct Color {
     int id = 0;               // LDConfig code
@@ -99,6 +100,11 @@ public:
     std::unordered_map<std::string, std::vector<HingeAxis>> hinges;
     void loadHinges(const std::wstring& path);
     void applyHinges(Part& p) const;
+    // the bars and the clips of LDCad (assets/brickit/clipbars.json, tools/brickit/clipbars_from_ldcad.py)
+    struct ClipBar { int axis; float3 c; float len; bool bar; };
+    std::unordered_map<std::string, std::vector<ClipBar>> clipbars;
+    void loadClipBars(const std::wstring& path);
+    void applyClipBars(Part& p) const;
 
     std::vector<Part> parts;
     std::vector<Color> palette;

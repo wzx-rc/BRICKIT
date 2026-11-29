@@ -31,6 +31,13 @@ void BrickApp::finishDrop() {
     m_held.cacheValid = false;
     m_held.dropping = false;
     placeAnimated(b, m_bricks[b].pos, m_bricks[b].rot, 1, 0, 0);
+    {   // a part snapped under the model (wheels under a chassis on the floor): the whole model lifted onto the floor
+        const float lo = m_build.aabbOf(m_bricks[b].part, m_bricks[b].rot, m_bricks[b].pos).mn.y;
+        if (lo < -1e-4f) {
+            for (Brick& x : m_bricks) x.pos.y -= lo;
+            rebuildScene();
+        }
+    }
     // (no settle bounce when the brick is released: Wzx 14/11/2026, « enlève l'animation de rebond de la pièce quand on la lâche »)
     m_selected = b;
     if (keep) {   // Ctrl+click: a copy stays in the hand
