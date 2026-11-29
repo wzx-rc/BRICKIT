@@ -69,6 +69,8 @@ void parseOptions(const std::vector<std::wstring>& args, Options& o) {
         else if (a == L"--demo") o.demo = true;
         else if (a == L"--clean") o.clean = true;
         else if (a == L"--save-to") o.saveTo = next();
+        else if (a == L"--ipad") o.ipad = true;
+        else if (a == L"--touch-test") { o.touchTest = nextA(); o.ipad = true; }
         else if (a == L"--cam") { o.camYaw = std::stof(next()); o.camPitch = std::stof(next()); o.camDist = std::stof(next()); }
         else if (a.size() && a[0] != L'-') o.file = a;
     }
@@ -86,6 +88,7 @@ bool ArchApp::initCommon(const Options& opt, std::unique_ptr<brickit::GfxRendere
     m_ui = opt.uiScale > 0 ? opt.uiScale : dpi;
     m_view = opt.view == "3d" ? kView3D : opt.view == "plan" ? kViewPlan : kViewSplit;
     m_quality = opt.quality == "rt" ? 1 : opt.quality == "dlss" ? 2 : 0;
+    if (opt.ipad) m_quality = 0;   // (iPad: the Lit renderer, HQ only, as BrickIt iPad)
 
     const std::wstring dir = brickit::plat::dataDir() + L"/ArchViz";
     brickit::plat::makeDir(dir);
@@ -1762,7 +1765,8 @@ bool fieldM(const char* label, float* v, float ui, float lo, float hi) {
     ImGui::SetNextItemWidth(96 * ui);
     ImGui::PushID(label);
     float t = *v;
-    const bool ch = ImGui::InputFloat("##v", &t, 0, 0, "%.2f m", ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool deg = std::strstr(label, "\xc2\xb0") != nullptr;   // (an angle: the roof slope)
+    const bool ch = ImGui::InputFloat("##v", &t, 0, 0, deg ? "%.1f\xc2\xb0" : "%.2f m", ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::PopID();
     if (ch) { *v = std::clamp(t, lo, hi); return true; }
     return false;
@@ -1943,9 +1947,11 @@ void ArchApp::drawUi() {
         int v = m_view;
         if (segButtons("views", views, 3, v, k, bold) && v != m_view) { m_view = v; m_lastMove = ImGui::GetTime(); }
         ImGui::SameLine(0, 10 * k);
-        static const char* q[] = {"HQ", "Ray tracing", "RT DLSS"};
-        int qq = m_quality;
-        if (segButtons("quality", q, 3, qq, k, bold) && qq != m_quality) { m_quality = qq; m_r->resetAccumulation(); }
+        if (!m_opt.ipad) {   // (iPad: HQ only, no choice to show)
+            static const char* q[] = {"HQ", "Ray tracing", "RT DLSS"};
+            int qq = m_quality;
+            if (segButtons("quality", q, 3, qq, k, bold) && qq != m_quality) { m_quality = qq; m_r->resetAccumulation(); }
+        }
         // the light: the soft studio or the sky with its sun, turned around the building
         static const char* envs[] = {"Studio", "Sun sky"};
         int ev = m_env;
@@ -2438,6 +2444,17 @@ void ArchApp::drawUi() {
         case kMoveTool: hint = "Arrows: along an axis  ·  squares: in a plane  ·  sphere: free on the floor  ·  Shift: no grid"; break;
         case kRotateTool: hint = "Drag the ring  ·  Q / E turn by 15\xc2\xb0  ·  Shift: free angle"; break;
         }
+        if (m_opt.ipad) {   // (iPad: the gestures, not the keys)
+            switch (m_tool) {
+            case kSelect: hint = "Tap to select  ·  drag it to move  ·  one finger turns  ·  pinch to zoom  ·  2-finger tap: undo"; break;
+            case kRoom: hint = m_drawing ? "Lift at the opposite corner" : "Drag a rectangle on the ground or in the plan"; break;
+            case kWall: hint = m_drawing ? "Tap the next point  ·  Done to finish" : "Tap the first point of the wall"; break;
+            case kWindowTool: case kDoorTool: hint = "Tap a wall"; break;
+            case kPlace: hint = m_libDragPlace ? "Lift to drop it" : "Tap to place  ·  Cancel to put it back"; break;
+            case kMoveTool: hint = "Arrows: along an axis  ·  squares: in a plane  ·  sphere: free on the floor"; break;
+            case kRotateTool: hint = "Drag the ring"; break;
+            }
+        }
         ImFont* f = ImGui::GetFont();
         const float fs = ImGui::GetFontSize();
         const ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, hint);
@@ -2767,6 +2784,8 @@ void ArchApp::animateOpenings() {
 }
 
 void ArchApp::frame() {
+    touchTestStep();
+    touchFrame();   // (iPad: a finger alone is decided before ImGui reads the frame's input)
     m_g->newFrame();
     ImGuiIO& io = ImGui::GetIO();
     const ImVec2 ds = io.DisplaySize;
@@ -2781,9 +2800,9 @@ void ArchApp::frame() {
     if (!m_scriptRest.empty() && --m_scriptWait <= 0) runScript();
 
     m_uiHover = io.WantCaptureMouse;
-    if (!m_opt.clean) { drawUi(); renderOverlay(); }
+    if (!m_opt.clean) { drawUi(); drawTouchExtras(); renderOverlay(); }
     cameraInput();
-    if (m_opt.script.empty() || m_opt.shotPath.empty()) toolInput();   // (a scripted capture keeps its state)
+    if (m_opt.script.empty() || m_opt.shotPath.empty() || !m_opt.touchTest.empty()) toolInput();   // (a scripted capture keeps its state)
 
     if (m_sceneDirty) ensureAssets();
     animateOpenings();

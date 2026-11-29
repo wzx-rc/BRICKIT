@@ -1,0 +1,118 @@
+# ArchViz iPad: builds an unsigned .ipa on a GitHub macOS runner (no Mac needed), as BrickIt iPad (ios-build.yml).
+# Install: download the .ipa from the release « archviz-ipad » (Releases of the repository), open it in Sideloadly on
+# the PC (free Apple ID, iPad on USB). A free Apple ID signs for 7 days: install again from Sideloadly after that, the
+# data of the app (Files › ArchViz) is kept as long as the app is not deleted.
+#
+# The app (archviz_ios/): the sources of ArchViz.exe (src/archviz) drawn by the Lit renderer of the WZX engine (HQ, no
+# ray tracing), the libraries of port/. The engine is the private submodule engine/ (secret ENGINE_TOKEN).
+# Its own release and cache: BrickIt's release « ipad » is never touched.
+name: ArchViz iPad build
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner (macos-15-intel when the arm64 runners are saturated)
+        default: macos-latest
+  push:
+    branches: [main, 'claude/project-thread-dte04y']
+    paths: [src/archviz/**, archviz_ios/**, .github/workflows/archviz-ios-build.yml]
+
+env:
+  MOLTENVK_VERSION: v1.4.1
+
+permissions:
+  contents: write   # the release « archviz-ipad » that carries the .ipa
+
+jobs:
+  build-ipa:
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Engine submodule (private, ENGINE_TOKEN)
+        env:
+          ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+        run: |
+          if [ -z "$ENGINE_TOKEN" ]; then echo "::error::No ENGINE_TOKEN secret: ArchViz needs the engine"; exit 1; fi
+          git config --global url."https://x-access-token:${ENGINE_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git submodule update --init --depth 1 engine
+          git -C engine log --oneline -1
+
+      - name: MoltenVK (static library for iOS)
+        run: |
+          curl -sSL -o MoltenVK-ios.tar \
+            "https://github.com/KhronosGroup/MoltenVK/releases/download/${MOLTENVK_VERSION}/MoltenVK-ios.tar"
+          tar xf MoltenVK-ios.tar
+          echo "MOLTENVK_LIBRARY=$PWD/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64/libMoltenVK.a" >> "$GITHUB_ENV"
+
+      # Diligent Engine is rebuilt only when its setup changes: the Xcode build folder is cached.
+      - name: Restore the build directory
+        id: build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/archviz-ios
+          key: archviz-ipad-${{ env.MOLTENVK_VERSION }}-${{ hashFiles('port/CMakeLists.txt', 'archviz_ios/CMakeLists.txt', '.github/workflows/archviz-ios-build.yml') }}-${{ github.sha }}
+          restore-keys: |
+            archviz-ipad-${{ env.MOLTENVK_VERSION }}-${{ hashFiles('port/CMakeLists.txt', 'archviz_ios/CMakeLists.txt', '.github/workflows/archviz-ios-build.yml') }}-
+            archviz-ipad-${{ env.MOLTENVK_VERSION }}-
+
+      - name: Configure (Xcode project)
+        run: |
+          find build/archviz-ios -path '*-subbuild/CMakeCache.txt' -delete 2>/dev/null || true
+          find build/archviz-ios -path '*-subbuild/CMakeFiles' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+          cmake -S archviz_ios -B build/archviz-ios -G Xcode -DGIT_EXECUTABLE="$(command -v git)" \
+            -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -g" -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g" \
+            -DCMAKE_XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT=dwarf-with-dsym -DCMAKE_XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS=YES \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DARCHVIZ_BUILD="${{ github.run_number }}" \
+            -DMOLTENVK_LIBRARY=$MOLTENVK_LIBRARY
+
+      - name: Build unsigned .app
+        run: |
+          cmake --build build/archviz-ios --config Release --target ArchViz -- \
+            -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package .ipa
+        run: |
+          APP=$(find build/archviz-ios -path "*Release-iphoneos/ArchViz.app" -maxdepth 3 -type d | head -1)
+          test -n "$APP" || { echo "No .app built"; find build/archviz-ios -name "*.app"; exit 1; }
+          test -f "$APP/shaders/Raster.hlsl" && test -d "$APP/assets/fonts" && test -d "$APP/assets/hdri" || { ls -R "$APP" | head -50; exit 1; }
+          mkdir -p build/Payload
+          rm -rf build/Payload/*.app
+          cp -R "$APP" build/Payload/
+          NAME="ArchViz-iPad-$(cat VERSION | tr -d '[:space:]')-$(git rev-parse --short HEAD).ipa"
+          (cd build && rm -f *.ipa *.dSYM.zip && zip -qr "$NAME" Payload)
+          echo "IPA=build/$NAME" >> "$GITHUB_ENV"
+          DSYM=$(find build/archviz-ios -path "*Release-iphoneos/ArchViz.app.dSYM" -maxdepth 3 -type d | head -1)
+          if [ -n "$DSYM" ]; then
+            (cd "$(dirname "$DSYM")" && zip -qr "$GITHUB_WORKSPACE/build/${NAME%.ipa}.dSYM.zip" ArchViz.app.dSYM)
+            echo "DSYM=build/${NAME%.ipa}.dSYM.zip" >> "$GITHUB_ENV"
+          fi
+          ls -la build/*.ipa build/*.dSYM.zip 2>/dev/null || true
+
+      - name: Save the build directory
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: build/archviz-ios
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+
+      # Release files do not count in the Actions storage. Only the last .ipa is kept.
+      - name: Publish the .ipa (release archviz-ipad)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N="$(basename "$IPA")"
+          NOTES="Dernier build ArchViz iPad : $N (branche ${GITHUB_REF_NAME}, ${GITHUB_SHA::7}). Télécharger le .ipa ci-dessous, l'ouvrir dans Sideloadly."
+          if ! gh release view archviz-ipad >/dev/null 2>&1; then
+            gh release create archviz-ipad --prerelease --target "$GITHUB_SHA" --title "ArchViz iPad" --notes "$NOTES"
+          fi
+          gh release upload archviz-ipad "$IPA" --clobber
+          D=""
+          if [ -n "$DSYM" ] && [ -f "$DSYM" ]; then gh release upload archviz-ipad "$DSYM" --clobber; D="$(basename "$DSYM")"; fi
+          gh release view archviz-ipad --json assets -q '.assets[].name' | while read -r a; do
+            [ "$a" != "$N" ] && [ "$a" != "$D" ] && gh release delete-asset archviz-ipad "$a" -y || true
+          done
+          gh release edit archviz-ipad --notes "$NOTES"
+          echo "::notice::.ipa : https://github.com/${GITHUB_REPOSITORY}/releases/tag/archviz-ipad"

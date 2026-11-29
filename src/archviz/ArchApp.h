@@ -38,6 +38,8 @@ struct Options {
     float camYaw = -1000, camPitch = -1000, camDist = -1;
     std::string env;                // studio | sun (the sky HDRI with its sun), default: sun where the path tracer runs
     float sunRot = -1;              // degrees, rotation of the sky around the building
+    bool ipad = false;              // the iPad shell: touch, HQ only (the Lit renderer), Files for the buildings
+    std::string touchTest;          // Linux tests of the gestures: orbit | pinch | pan | undo | redo | tap
 };
 void parseOptions(const std::vector<std::wstring>& args, Options& o);
 
@@ -53,6 +55,12 @@ public:
     void frame();
     void shutdownCommon();
     bool running() const { return m_running; }
+    // the iPad shell (ArchTouch.cpp): the size of the screen, the session kept when the app leaves, the fingers
+    void resize(uint32_t w, uint32_t h);
+    void saveSession();
+    void touchBegan(uint64_t id, float x, float y, bool pencil);
+    void touchMoved(uint64_t id, float x, float y);
+    void touchEnded(uint64_t id, float x, float y, bool cancelled);
 #ifdef _WIN32
     bool init(HINSTANCE inst, const Options& opt);
     int run();
@@ -60,6 +68,18 @@ public:
 #endif
 
 private:
+    // ---- touch (ArchTouch.cpp)
+    struct TouchPt { uint64_t id; ImVec2 p0, p; double t0; bool pencil; };
+    std::vector<TouchPt> m_tp;
+    int m_tState = 0, m_tFrames = 0, m_tMaxFingers = 0;
+    double m_tStart = 0;
+    float m_tMaxMove = 0, m_tPinch = 1;
+    bool touchSelectish() const;
+    int touchProbe();
+    void touchFrame();
+    void drawTouchExtras();
+    void touchTestStep();
+
     // ---- model and scene
     Building m_b;
     vp3d::Scene m_scene;

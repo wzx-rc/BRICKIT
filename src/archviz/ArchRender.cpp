@@ -145,7 +145,7 @@ ArchApp::RenderJob ArchApp::jobFromSettings(int view) const {
     renderSize(j.w, j.h);
     j.spp = kSpp[std::clamp(m_renderSpp, 0, 2)];
     j.minutes = m_renderMinutes;
-    j.mode = m_renderMode;
+    j.mode = m_opt.ipad ? 0 : m_renderMode;   // (iPad: the HQ of the Lit renderer)
     j.jpg = m_renderJpg;
     return j;
 }
@@ -250,6 +250,9 @@ void ArchApp::renderPanel(float k, ImFont* bold) {
         ImGui::SameLine();
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kInk2), "%d x %d", w, h);
     }
+    if (m_opt.ipad) {   // (iPad: HQ, no ray tracing; the images go to Files)
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kInk2), "HQ render. Images in Files > ArchViz > renders.");
+    } else {
     uiSection("QUALITY");
     segButtons("rspp", kSppNames, 3, m_renderSpp, k, bold);
     {
@@ -258,6 +261,7 @@ void ArchApp::renderPanel(float k, ImFont* bold) {
         if (segButtons("rmode", md, 2, m, k, bold)) m_renderMode = m == 0 ? 2 : 1;
         ImGui::SetNextItemWidth(200 * k);
         ImGui::SliderFloat("##rmin", &m_renderMinutes, 0.0f, 30.0f, m_renderMinutes < 0.05f ? "No time limit" : "At most %.1f min");
+    }
     }
     ImGui::Spacing();
     const bool busy = m_job >= 0;
