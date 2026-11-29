@@ -198,6 +198,7 @@ void buildScene(const Building& B, Scene& scene, const BuildOptions& o, SceneMap
     const int mGround = scene.addMaterial(g);
     const int mWall = mat("Plaster", 0xeeebe4, 0.85f);
     const int mWallSel = mat("Plaster selected", 0xb9cdf5, 0.85f);
+    map.mWallHover = mat("Plaster hovered", 0xd9e4fa, 0.85f);
     const int mFrame = mat("Alu anthracite", 0x3a4250, 0.35f, 0.004f);
     const int mFrameSel = mat("Frame selected", 0x7fa2ff, 0.35f, 0.004f);   // (a light accent: the handles show the selection)
     const int mDoor = mat("Oak door", 0xb88c5e, 0.55f, 0.004f);
@@ -358,14 +359,14 @@ void buildScene(const Building& B, Scene& scene, const BuildOptions& o, SceneMap
         wo.name = "Wall " + std::to_string(w);
         wo.part = "WALL";
         wo.mesh = scene.addMesh(wo.name, std::move(m));
-        wo.material = w == o.selectedWall ? mWallSel : mWall;
+        wo.material = w == o.selectedWall ? mWallSel : w == o.hoverWall ? map.mWallHover : mWall;
         map.wallObject[w] = scene.addObject(wo);
         for (size_t fi = 0; fi < faces.size(); ++fi) {
             Object fo;
             fo.name = wo.name + " face " + std::to_string(fi);
             fo.part = "WALL";
             fo.mesh = scene.addMesh(fo.name, std::move(faces[fi].first));
-            fo.material = w == o.selectedWall ? mWallSel : faces[fi].second;
+            fo.material = w == o.selectedWall ? mWallSel : w == o.hoverWall ? map.mWallHover : faces[fi].second;
             map.wallFaces.push_back({scene.addObject(fo), w, faces[fi].second});
         }
         // the joinery of each opening: its fixed frame and its leaves, one object per piece and material (the leaves
@@ -558,9 +559,9 @@ void buildScene(const Building& B, Scene& scene, const BuildOptions& o, SceneMap
 
 void applySelection(Scene& scene, const SceneMap& map, const BuildOptions& o) {
     for (int w = 0; w < (int)map.wallObject.size(); ++w) {
-        if (map.wallObject[w] >= 0) scene.objects[map.wallObject[w]].material = w == o.selectedWall ? map.mWallSel : map.mWall;
+        if (map.wallObject[w] >= 0) scene.objects[map.wallObject[w]].material = w == o.selectedWall ? map.mWallSel : w == o.hoverWall ? map.mWallHover : map.mWall;
     }
-    for (const SceneMap::WallFaceObj& F : map.wallFaces) scene.objects[F.obj].material = F.wall == o.selectedWall ? map.mWallSel : F.material;
+    for (const SceneMap::WallFaceObj& F : map.wallFaces) scene.objects[F.obj].material = F.wall == o.selectedWall ? map.mWallSel : F.wall == o.hoverWall ? map.mWallHover : F.material;
     for (int i = 0; i < (int)map.poolObject.size(); ++i)
         if (map.poolObject[i] >= 0) scene.objects[map.poolObject[i]].material = i == o.selectedPool ? map.mPoolSel : map.poolMaterial[i];
     for (int i = 0; i < (int)map.fixtureObject.size(); ++i)

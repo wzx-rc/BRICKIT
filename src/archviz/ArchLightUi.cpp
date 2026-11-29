@@ -23,7 +23,7 @@ static void uiSection(const char* t) { ImGui::Spacing(); ImGui::TextColored(ImGu
 
 int ArchApp::fixtureAt(float2 p) const {
     int best = -1;
-    float bd = 0.35f * 0.35f;
+    float bd = 0.35f;   // (len2: a length)
     for (int i = 0; i < (int)m_b.fixtures.size(); ++i) {
         const Fixture& f = m_b.fixtures[i];
         if (!f.alive || f.level != m_level) continue;

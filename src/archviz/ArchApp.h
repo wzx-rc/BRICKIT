@@ -133,6 +133,26 @@ private:
     // light tool (kLightTool + kind); the exposure (auto: from the image shown, only brighter than 0 EV) and the sun
     int m_selFixture = -1;
     int m_selPool = -1;                // selection kind 7 (ArchPool.h)
+    // ---- walls in the 3D view (ArchWall3D.cpp): picked by the ray (each wall's mitred outline up to its height),
+    // hovered (tinted), dragged along their normal (an opening: along the wall), the ends of the selected wall as
+    // round handles moved on the floor. Screen points in, no mouse read inside: the touch calls the same functions.
+    struct Wall3DDrag {
+        int mode = 0;                  // 0 none, 1 wall, 2 node (end), 3 opening
+        int wall = -1, op = -1, node = -1;
+        float h = 0;                   // height of the hit above the floor (the drag plane)
+        float ref = 0;                 // offset of the press along the normal (along the axis for an opening)
+        float offset = 0;              // the current move (metres)
+        ImVec2 press, last;
+        bool moved = false;
+        int alignWall = -1;            // the wall it lines up with (a guide), -1 none
+    } m_w3;
+    int m_hoverWall3D = -1;
+    int wallAtRay(ImVec2 s, float2* hit = nullptr, float* hitH = nullptr) const;
+    bool wallDragBegin(ImVec2 s);      // true: a wall, an opening or an end of the selected wall is taken
+    void wallDragMove(ImVec2 s, bool free);
+    void wallDragEnd(bool cancel);
+    void wallHover3D(ImVec2 s);        // the wall under s, tinted (call while nothing is dragged)
+    void drawWall3DOverlay(ImDrawList* dl);
     float2 m_poolOff;
     void drawPoolPlan(ImDrawList* dl, const Pool& p, bool sel, bool ghost);
     void poolInspector(float k, ImFont* bold);

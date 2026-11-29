@@ -859,7 +859,8 @@ void ArchApp::toolInput() {
             if (ImGui::IsKeyPressed(ImGuiKey_Delete) || ImGui::IsKeyPressed(ImGuiKey_Backspace)) deleteSelection();
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            if (m_drawing) m_drawing = false;
+            if (m_w3.mode) wallDragEnd(true);   // (a wall dragged in the 3D view: back where it was)
+            else if (m_drawing) m_drawing = false;
             else if (m_tool >= kLightTool) m_tool = kSelect;
             else { m_selKind = 0; m_selWall = m_selOp = m_selRoom = m_selItem = -1; m_selDirty = true; m_libInfo = -1; if (m_tool == kPlace) { m_tool = m_furnishTool; m_libDragPlace = false; } }
         }
@@ -891,6 +892,16 @@ void ArchApp::toolInput() {
         return;
     }
     if (joineryInput()) { m_moving = false; return; }   // (the handles of the leaves of the selected opening first)
+    // a wall, an opening or an end of the selected wall dragged in the 3D view (ArchWall3D.cpp), wherever the mouse goes
+    if (m_w3.mode) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) wallDragMove(m_mouse, io.KeyShift);
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) wallDragEnd(false);
+        return;
+    }
+    if (m_step == 0 && m_tool == kSelect && m_hoverView == 1) {
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) wallHover3D(m_mouse);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && wallDragBegin(m_mouse)) { m_hoverWall3D = -1; return; }
+    } else if (m_hoverWall3D >= 0) { m_hoverWall3D = -1; m_selDirty = true; }
     if (gizmoInput()) { m_moving = false; return; }   // (the manipulator first: its handles are over the objects)
     const bool furnishPick = m_step == 1 && (m_tool == kSelect || m_tool == kMoveTool || m_tool == kRotateTool);
     if (m_hoverView == 0) {
@@ -2601,6 +2612,20 @@ void ArchApp::runScript() {
             applySun();
         }
         else if (k == "exposure" && n == 2) { m_autoExposure = a < -50; if (!m_autoExposure) m_ev = a; }   // exposure EV (-99: auto)
+        else if (k == "hover3d" && n == 4) {   // hover3d x y z: the 3D view pointed at the plan point x y, z above the floor
+            ImVec2 sp;
+            if (project(float2(a, b), cc, sp)) { m_hoverWall3D = -1; wallHover3D(sp); }
+        }
+        else if (k == "drag3d") {   // drag3d x y z dx dy [end]: a press on the wall at x y z, dragged by dx dy (plan), held unless end
+            float v[6] = {0, 0, 0, 0, 0, 0};
+            sscanf(c.c_str(), " %*s %f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+            ImVec2 s0, s1;
+            if (project(float2(v[0], v[1]), v[2], s0) && wallDragBegin(s0)) {
+                const float zz = m_w3.mode == 2 ? 0.0f : v[2];
+                if (project(float2(v[0] + v[3], v[1] + v[4]), zz, s1)) wallDragMove(s1, false);
+                if (v[5] > 0.5f) wallDragEnd(false);
+            }
+        }
         else if (k == "pool" && n == 5) {   // pool x0 y0 x1 y1: a pool of water a..b (selected), then poolset
             Pool p;
             p.a = float2(std::min(a, cc), std::min(b, d)); p.b = float2(std::max(a, cc), std::max(b, d));
@@ -2771,6 +2796,7 @@ void ArchApp::frame() {
         bo.selectedStair = m_selKind == 5 ? m_selStair : -1;
         bo.selectedFixture = m_selKind == 6 ? m_selFixture : -1;
         bo.selectedPool = m_selKind == 7 ? m_selPool : -1;
+        bo.hoverWall = m_hoverWall3D;
         bo.assets = &m_assets;
         bo.ceilings = m_ceiling;
         if (m_sceneDirty) buildScene(m_b, m_scene, bo, m_map);
@@ -2833,7 +2859,7 @@ void ArchApp::frame() {
             if (f0.y > m_r3.y + 1) { bg->AddRectFilled(ImVec2(m_r3.x, m_r3.y), ImVec2(m_r3.z, f0.y), veil); bg->AddRectFilled(ImVec2(m_r3.x, f1.y), ImVec2(m_r3.z, m_r3.w), veil); }
             bg->AddRect(f0, f1, IM_COL32(255, 255, 255, 140), 0, 0, 1.0f);
         }
-        if (!m_opt.clean && m_job < 0 && !(m_step == 3 && m_twoPoint)) draw3DOverlay(bg);
+        if (!m_opt.clean && m_job < 0 && !(m_step == 3 && m_twoPoint)) { draw3DOverlay(bg); if (m_step == 0) drawWall3DOverlay(bg); }
     }
     drawPlan(bg);
     if (m_view == kViewSplit) bg->AddLine(ImVec2(split + 0.5f, 0), ImVec2(split + 0.5f, ds.y), IM_COL32(20, 30, 50, 40), 1.0f);

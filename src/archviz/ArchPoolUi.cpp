@@ -51,7 +51,7 @@ void ArchApp::drawPoolPlan(ImDrawList* dl, const Pool& p, bool sel, bool ghost) 
         case 2: e0 = float2(lo.x, hi.y); e1 = hi; break;
         default: e0 = lo; e1 = float2(lo.x, hi.y); break;
         }
-        const float2 m = (e0 + e1) * 0.5f, d = norm2(e1 - e0) * (p.feature == kPoolWaterWall ? std::min(p.featureWidth * 0.5f + 0.25f, std::sqrt(len2(e1 - e0)) * 0.5f) : std::sqrt(len2(e1 - e0)) * 0.5f);
+        const float2 m = (e0 + e1) * 0.5f, d = norm2(e1 - e0) * (p.feature == kPoolWaterWall ? std::min(p.featureWidth * 0.5f + 0.25f, len2(e1 - e0) * 0.5f) : len2(e1 - e0) * 0.5f);
         dl->AddLine(planToScreen(m - d), planToScreen(m + d), IM_COL32(70, 80, 95, 255), 5.0f * m_ui);
     }
     // its size and depth
