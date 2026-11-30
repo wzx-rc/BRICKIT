@@ -148,6 +148,7 @@ void BrickApp::abNext() {
     A.tpos = pb.pos + A.T;
     A.trot = pb.rot;
     A.tries = A.keysSent = A.cPresses = A.arrows = A.views = 0;
+    A.trace.clear();
     A.ci = 0;
     A.vi = 0;
     A.cDone = false;
@@ -407,11 +408,25 @@ void BrickApp::autoBuildFrame() {
         // the snap took the connector aimed but held the part by another voxel (the ghost a stud or more aside): the grab
         // is changed at once (arrows, else C), as the user does when he sees the ghost off
         if (A.tries > 0 && !A.cDone && A.ci < A.conns.size() && samePos(m_held.snapVoxel, A.conns[A.ci].s)) A.vi = 1000;
+        if (A.tries > 0) {   // (the trace of the attempts: written to the report only when the part fails)
+            float3 hp;
+            const int hb = pickBrick(m_holdPos.x, m_holdPos.y, &hp, m_held.brick);
+            char t[300];
+            snprintf(t, sizeof(t), "      try %d: view yaw %.0f pitch %.0f, mouse (%.0f %.0f), over %s %s, snapped on %s\n", A.tries, degrees(m_scene.camera.yaw), degrees(m_scene.camera.pitch),
+                     m_holdPos.x, m_holdPos.y, hb >= 0 ? m_lib.parts[m_bricks[hb].part].name.c_str() : "nothing", hb >= 0 ? fmt3(hp).c_str() : "", fmt3(m_held.snapVoxel).c_str());
+            A.trace += t;
+        }
         if (A.tries > 60 || !abAim()) {
-            char t[256];
-            snprintf(t, sizeof(t), " at %s: %d connectors tried, %d views, the snap never gave the pose (last ghost %s%s)", fmt3(A.tpos).c_str(), (int)A.conns.size(), A.views,
-                     fmt3(m_held.target).c_str(), m_held.blocked ? ", refused: inside another brick" : "");
+            A.log += A.trace;
+            char t[400];
+            snprintf(t, sizeof(t), " at %s: %d connectors tried, %d views, the snap never gave the pose (last ghost %s, snapped on %s, wanted %s%s)", fmt3(A.tpos).c_str(), (int)A.conns.size(), A.views,
+                     fmt3(m_held.target).c_str(), fmt3(m_held.snapVoxel).c_str(), A.conns.empty() ? "-" : fmt3(A.conns[0].s).c_str(), m_held.blocked ? ", refused: inside another brick" : "");
             abIssue(m_held.blocked ? "blocked" : "snap", m_lib.parts[A.plan.bricks[A.cur].part].name + t);
+            {   // what the mouse is over (the last view)
+                float3 hp;
+                const int hb = pickBrick(m_holdPos.x, m_holdPos.y, &hp, m_held.brick);
+                A.log += "      (under the mouse: " + (hb >= 0 ? m_lib.parts[m_bricks[hb].part].name + " at " + fmt3(hp) : std::string("nothing")) + ")\n";
+            }
             A.phase = 5;
             return;
         }

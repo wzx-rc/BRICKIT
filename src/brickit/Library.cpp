@@ -101,6 +101,19 @@ static void readMeta(const Json& j, Part& p) {
             low = low || (k != i && p.conn[k] == CONN_ANTISTUD && p.voxels[k].y <= 0.01f && std::fabs(p.voxels[k].x - p.voxels[i].x) < 0.01f && std::fabs(p.voxels[k].z - p.voxels[i].z) < 0.01f);
         if (!low) p.voxels[i].y = 0;
     }
+    // an anti-stud just under a stud of the same part, high in the part (the round brick 1 x 1 3062b: the hole of its hollow
+    // stud read as an anti-stud 0.16 cm under the stud): a stud aimed at the top of the brick went into it, the next round
+    // brick sank 1.6 mm into the first (found by the build driver on the roll bar of the Rally Raid, Wzx 30/11/2026). That
+    // hole takes a bar (clipbars.json), not a stud: dropped (15 parts)
+    for (size_t i = p.voxels.size(); i-- > 0;) {
+        if (p.conn[i] != CONN_ANTISTUD || p.voxels[i].y < 0.3f) continue;
+        bool under = false;
+        for (size_t k = 0; k < p.voxels.size(); ++k) {
+            const float dy = p.voxels[k].y - p.voxels[i].y;
+            under = under || (p.conn[k] == CONN_STUD && dy > 0.01f && dy <= 0.2f && std::fabs(p.voxels[k].x - p.voxels[i].x) < 0.01f && std::fabs(p.voxels[k].z - p.voxels[i].z) < 0.01f);
+        }
+        if (under) { p.voxels.erase(p.voxels.begin() + i); p.conn.erase(p.conn.begin() + i); }
+    }
     // a tyre and a wheel (found by the build driver: no connector held a tyre on its wheel, it could only be put by eye):
     // the tyre, one voxel at its centre (its own studs dropped); a wheel, one more at its centre. The snap puts the centre
     // of the tyre on the centre of the wheel (the size of the part: its box from 0 in the BrickIt frame).

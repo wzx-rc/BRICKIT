@@ -680,6 +680,7 @@ private:
         std::vector<AbEvent> ev;
         int ok = 0, okRetry = 0, failed = 0, mismatched = 0, skipped = 0, placedStep = 0;
         std::string log;              // build_report.txt
+        std::string trace;            // the attempts of the part in hand (into the log if it fails)
         std::map<std::string, int> issues;
         double t0 = 0;
         int lastStep = -1;
