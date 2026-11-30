@@ -105,6 +105,9 @@ public:
     std::unordered_map<std::string, std::vector<ClipBar>> clipbars;
     void loadClipBars(const std::wstring& path);
     void applyClipBars(Part& p) const;
+    // where a tyre sits on a wheel, from the wheel + tyre assemblies of LDraw (assets/brickit/rims.json, tools/brickit/rims_from_ldraw.py)
+    std::unordered_map<std::string, std::vector<float3>> rims;
+    void loadRims(const std::wstring& path);
 
     std::vector<Part> parts;
     std::vector<Color> palette;

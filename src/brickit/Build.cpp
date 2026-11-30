@@ -147,8 +147,10 @@ void Builder::buildCache(Held& H) const {
     H.vox.clear();
     H.conn.clear();
     H.boxes.clear();
+    // the voxels of each point; a point taken by two bricks (stud in anti-stud) is joined. Two voxels of one brick at one
+    // point stay (the stud of a hollow stud and the bar hole in it, Wzx 30/11/2026: they had cancelled each other)
     struct Owner { float3 w; uint8_t conn; int count; int brick; };
-    std::unordered_map<int64_t, Owner> owners;
+    std::unordered_map<int64_t, std::vector<Owner>> owners;
     owners.reserve(bricks.size() * 8);
     for (int i = 0; i < (int)bricks.size(); ++i) {
         if (i == H.brick || (i < (int)H.skip.size() && H.skip[i])) continue;
@@ -160,16 +162,16 @@ void Builder::buildCache(Held& H) const {
         for (size_t v = 0; v < p.voxels.size(); ++v) {
             float3 w = worldVoxel(b, p.voxels[v]);
             int64_t k = cellKey((int)std::lround(w.x * 100), (int)std::lround(w.y * 100), (int)std::lround(w.z * 100));
-            auto it = owners.find(k);
-            if (it == owners.end()) owners.emplace(k, Owner{w, p.conn[v], 1, i});
-            else ++it->second.count;
+            owners[k].push_back(Owner{w, p.conn[v], 1, i});
         }
     }
     // a free stud covered by another brick (a curved slope sits on it with its anti-stud higher up) or a free anti-stud
     // resting on one is not a target either: the point just above the stud (below the anti-stud) is inside a body
     for (auto& kv : owners) {
-        if (kv.second.count >= 2) continue;
-        const Owner& ow = kv.second;
+      bool joined = false;
+      for (const Owner& a : kv.second) joined = joined || a.brick != kv.second[0].brick;
+      if (joined) continue;
+      for (const Owner& ow : kv.second) {
         float dy = ow.conn == CONN_STUD ? 0.1f : ow.conn == CONN_ANTISTUD ? -0.1f : 0.0f;
         if (dy != 0.0f) {
             float3 q = ow.w + float3(0, dy, 0);
@@ -181,6 +183,7 @@ void Builder::buildCache(Held& H) const {
         }
         H.vox.push_back(ow.w);
         H.conn.push_back(ow.conn);
+      }
     }
     H.cacheValid = true;
 }

@@ -173,7 +173,28 @@ void Library::loadClipBars(const std::wstring& path) {
 // clip nothing to take a bar (dropped). A bar: voxels CONN_BAR every 0.2 cm along it (the pins the conversion had put on
 // it removed); a clip or a bar holder: CONN_BARHOLE at its middle and every 0.2 cm along it. A clip takes a bar anywhere
 // along it, by steps of 0.2 cm (5 LDU).
+void Library::loadRims(const std::wstring& path) {
+    rims.clear();
+    std::vector<uint8_t> text;
+    if (!readFile(path, text)) return;
+    Json j;
+    if (!Json::parse(std::string(text.begin(), text.end()), j)) return;
+    for (const auto& [name, pts] : j.o)
+        for (const Json& r : pts.a)
+            if (r.a.size() >= 3) rims[name].push_back(float3((float)r[0].num(), (float)r[1].num(), (float)r[2].num()));
+}
+
 void Library::applyClipBars(Part& p) const {
+    // the rims of a wheel: where its tyres sit in the assemblies of LDraw (Wzx 30/11/2026: the centre of the box of the wheel
+    // was off for 22 of the 112 assemblies, up to 0.36 cm: a hub sticking out on one side); one per place when the wheel
+    // takes tyres at different places
+    auto rt = rims.find(p.name);
+    if (rt != rims.end() && std::find(p.conn.begin(), p.conn.end(), CONN_RIM) != p.conn.end()) {
+        if (p.vaxis.size() != p.voxels.size()) p.vaxis.assign(p.voxels.size(), 255);
+        for (size_t i = p.voxels.size(); i-- > 0;)
+            if (p.conn[i] == CONN_RIM) { p.voxels.erase(p.voxels.begin() + i); p.conn.erase(p.conn.begin() + i); p.vaxis.erase(p.vaxis.begin() + i); }
+        for (const float3& q : rt->second) { p.voxels.push_back(q); p.conn.push_back(CONN_RIM); p.vaxis.push_back(255); }
+    }
     auto it = clipbars.find(p.name);
     if (it == clipbars.end()) return;
     if (p.conn.size() != p.voxels.size()) p.conn.assign(p.voxels.size(), CONN_STUD);
@@ -192,10 +213,16 @@ void Library::applyClipBars(Part& p) const {
                     p.vaxis.erase(p.vaxis.begin() + i);
                 }
             }
-        const int n = std::max(0, (int)std::floor((half - (c.bar ? 0.0f : 0.05f)) / 0.2f + 1e-3f));
-        for (int k = -n; k <= n; ++k) {
+        // a voxel every 0.04 cm (1 LDU) along a bar and along a clip / bar hole, on the LDU lattice of the part (counted from
+        // its LDraw origin): a clip sits anywhere along a bar, a bar goes more or less deep into a hollow stud; the models of
+        // LDraw put them at any LDU (a step of 0.2 cm missed most of them, Wzx 30/11/2026: « pareil pour clip et barre »)
+        const float step = 0.04f;
+        const float o = p.hasOrigin ? (&p.ldrawOrigin.x)[c.axis] : 0.0f, a = (&c.c.x)[c.axis];
+        int k0 = (int)std::ceil((a - half - o) / step - 1e-3f), k1 = (int)std::floor((a + half - o) / step + 1e-3f);
+        if (k1 < k0) k0 = k1 = (int)std::lround((a - o) / step);   // (shorter than a step: its middle on the lattice)
+        for (int k = k0; k <= k1; ++k) {
             float3 q = c.c;
-            (&q.x)[c.axis] += k * 0.2f;
+            (&q.x)[c.axis] = o + k * step;
             p.voxels.push_back(q);
             p.conn.push_back(c.bar ? CONN_BAR : CONN_BARHOLE);
             p.vaxis.push_back((uint8_t)c.axis);
@@ -347,6 +374,7 @@ bool Library::load(const std::wstring& dir, std::string* error) {
     loadPartColors(dir + L"\\part_colors.txt", m_partColors);
     loadHinges(dir + L"\\hinges.json");
     loadClipBars(dir + L"\\clipbars.json");
+    loadRims(dir + L"\\rims.json");
     parts.clear();
     palette.clear();
     m_byName.clear();
