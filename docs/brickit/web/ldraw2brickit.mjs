@@ -172,7 +172,20 @@ function loadPart(name) {
     const f = findFile(fname);
     if (!f) { console.warn("missing", fname); return; }
     const rel = f.rel;
-    const lines = readLines(f.full);
+    let lines = readLines(f.full);
+    // HD: a ring that p/48 does not have (1-8ring18: the top of the round tiles 2 x 2) made here with 48 sides, as the
+    // 16-sided one but finer (Wzx 03/12/2026: its 16 sides met the 48 of the rings next to it, the rim stayed a polygon)
+    const ringM = HIRES && rel.startsWith("p/") && !rel.startsWith("p/48/") && /^p\/(\d+)-(\d+)ring(\d+)\.dat$/.exec(rel);
+    if (ringM) {
+      const frac = Number(ringM[1]) / Number(ringM[2]), r = Number(ringM[3]);
+      const n = Math.max(1, Math.round(48 * frac));
+      const q = (a, rr) => [rr * Math.cos(a), 0, rr * Math.sin(a)].map((v) => +v.toFixed(5)).join(" ");
+      lines = ["0 BFC CERTIFY CCW"];
+      for (let i = 0; i < n; i++) {
+        const a0 = (2 * Math.PI * frac * i) / n, a1 = (2 * Math.PI * frac * (i + 1)) / n;
+        lines.push(`4 16 ${q(a0, r + 1)} ${q(a1, r + 1)} ${q(a1, r)} ${q(a0, r)}`);
+      }
+    }
     // the embossed text of some parts (the tyres 70695, 15413: « 3D Text "LEGO Group ..." » subparts, Wzx 24/11/2026:
     // « enlever ce texte-là sur les pneus »): left out of the geometry; the printed patterns (stickers) stay
     if (depth > 0 && process.env.KEEP_TEXT !== "1" && /^0\s+~?.*3D Text/i.test(lines[0] || "")) return [];   // (KEEP_TEXT=1: as before)
@@ -505,15 +518,25 @@ function pnRefine(tris, lines2, lines5, crease = 35, refine = true) {
     const sub = (a, c) => [a[0] - c[0], a[1] - c[1], a[2] - c[2]];
     const nrm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
     // the tangent of the chain at vertex k, going towards kn (null: no smooth continuation, a corner or an end)
+    // (a vertex where more hard edges meet, the rim of a round tile cut in quarters with an edge across it: the chain goes
+    // on through the edge that continues it best, if it is the only one within 35 degrees; Wzx 03/12/2026: the rim of the
+    // round tiles stayed a polygon in HD, its round edge with it)
     const tangentAt = (k, kn) => {
       const list = hardAt.get(k);
-      if (!list || list.length !== 2) return null;
-      const kp = list[0] === kn ? list[1] : list[0];
-      const P = ptOf.get(k), Pn = ptOf.get(kn), Pp = ptOf.get(kp);
-      const d1 = nrm(sub(Pn, P)), d0 = nrm(sub(P, Pp));
-      const turn = (Math.acos(Math.max(-1, Math.min(1, dot(d0, d1)))) * 180) / Math.PI;
-      if (turn < 1 || turn > 35) return null;
-      return { T: [(Pn[0] - Pp[0]) / 2, (Pn[1] - Pp[1]) / 2, (Pn[2] - Pp[2]) / 2], turn };
+      if (!list || list.length < 2) return null;
+      const P = ptOf.get(k), Pn = ptOf.get(kn);
+      const d1 = nrm(sub(Pn, P));
+      let best = null, second = 1e9;
+      for (const kp of list) {
+        if (kp === kn) continue;
+        const d0 = nrm(sub(P, ptOf.get(kp)));
+        const turn = (Math.acos(Math.max(-1, Math.min(1, dot(d0, d1)))) * 180) / Math.PI;
+        if (!best || turn < best.turn) { if (best) second = Math.min(second, best.turn); best = { kp, turn }; }
+        else second = Math.min(second, turn);
+      }
+      if (!best || best.turn < 1 || best.turn > 35 || second < 50) return null;
+      const Pp = ptOf.get(best.kp);
+      return { T: [(Pn[0] - Pp[0]) / 2, (Pn[1] - Pp[1]) / 2, (Pn[2] - Pp[2]) / 2], turn: best.turn };
     };
     for (const [k0, list] of hardAt) for (const k1 of list) {
       if (k0 > k1) continue;
