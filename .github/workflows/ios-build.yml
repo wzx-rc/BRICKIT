@@ -79,9 +79,10 @@ jobs:
         with:
           path: build/ios
           key: ipad-${{ env.MOLTENVK_VERSION }}-${{ hashFiles('port/CMakeLists.txt', '.github/workflows/ios-build.yml') }}-${{ github.sha }}
+          # only a build made with the very same flags (this file and port/CMakeLists.txt are in the key): the former last
+          # resort, any older build, brought back objects compiled without -g that Xcode kept: no functions in the dSYM
           restore-keys: |
             ipad-${{ env.MOLTENVK_VERSION }}-${{ hashFiles('port/CMakeLists.txt', '.github/workflows/ios-build.yml') }}-
-            ipad-${{ env.MOLTENVK_VERSION }}-
 
       - name: Configure (Xcode project)
         run: |
