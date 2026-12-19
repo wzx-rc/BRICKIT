@@ -95,6 +95,7 @@ jobs:
           find build/ios -path '*-subbuild/CMakeFiles' -type d -prune -exec rm -rf {} + 2>/dev/null || true
           cmake -S $SRC -B build/ios -G Xcode -DGIT_EXECUTABLE="$(command -v git)" \
             -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -g" -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g" \
+            -DCMAKE_OBJC_FLAGS_RELEASE="-O3 -DNDEBUG -g" -DCMAKE_OBJCXX_FLAGS_RELEASE="-O3 -DNDEBUG -g" \
             -DCMAKE_XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT=dwarf-with-dsym -DCMAKE_XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS=YES \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DBRICKIT_BUILD="${{ github.run_number }}" $EXTRA
@@ -122,10 +123,19 @@ jobs:
           echo "IPA=build/$NAME" >> "$GITHUB_ENV"
           # the symbols of this very build (the UUID in a crash report matches: dwarfdump --uuid)
           DSYM=$(find build/ios -path "*Release-iphoneos/BrickIt.app.dSYM" -maxdepth 3 -type d | head -1)
+          # (the target BrickIt itself is Objective-C++ only: without -g in its own flags CMake turned its symbols off and
+          # Xcode wrote no dSYM; if it still writes none, dsymutil makes it from the binary and the objects of this build)
+          if [ -z "$DSYM" ]; then
+            xcrun dsymutil "$APP/BrickIt" -o "$APP.dSYM" && DSYM="$APP.dSYM"
+          fi
           if [ -n "$DSYM" ]; then
             (cd "$(dirname "$DSYM")" && zip -qr "$GITHUB_WORKSPACE/build/${NAME%.ipa}.dSYM.zip" BrickIt.app.dSYM)
             echo "DSYM=build/${NAME%.ipa}.dSYM.zip" >> "$GITHUB_ENV"
             dwarfdump --uuid "$DSYM" || true
+            # checked: a dSYM without the functions of the app is no use
+            F=$(find "$DSYM/Contents/Resources/DWARF" -type f | head -1)
+            U=$(xcrun dwarfdump --debug-info "$F" 2>/dev/null | grep -c "DW_TAG_compile_unit" || true)
+            echo "::notice::dSYM : $U compile units, $(du -h "$F" | cut -f1)"
           else
             echo "::warning::No BrickIt.app.dSYM: the crash reports will not get function names"
           fi
